@@ -1,6 +1,11 @@
 {
   "shorts": [
     {
+      "id": "n7vKVO7Ge1Y",
+      "title": "one shot across the laser grid",
+      "published": "2026-11-30"
+    },
+    {
       "id": "M4OgscXDnIE",
       "title": "the last hole of 6 worlds",
       "published": "2026-11-28"
@@ -24,11 +29,6 @@
       "id": "J1DiQTbiZQs",
       "title": "one shot. one portal. in.",
       "published": "2026-11-24"
-    },
-    {
-      "id": "zF09lr7vlCI",
-      "title": "i taught my bot to lose. it broke.",
-      "published": "2026-10-09"
     }
   ]
 }
