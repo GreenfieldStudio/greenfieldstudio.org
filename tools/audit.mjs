@@ -49,6 +49,10 @@ const PAGES = [
   { path: 'journal/level-critic/', name: 'post-level-critic' },
   { path: 'journal/coral-reef/', name: 'post-coral-reef' },
   { path: 'journal/level-editor/', name: 'post-level-editor' },
+  // The live browser scenes (web-ambient package, committed byte for byte): own page shell, noindex, so no
+  // canonical or og:url to check; the scene page has no <h1> (its title is the card's <h2>).
+  { path: 'ambience/live/', name: 'live-hub', standalone: true },
+  { path: 'ambience/live/rain-window/', name: 'live-rain-window', standalone: true, h1: 0 },
   { path: 'this-page-does-not-exist/', name: '404', status: 404 },
 ];
 const VIEWPORTS = [
@@ -177,14 +181,14 @@ for (const vp of VIEWPORTS) {
     }, [BEACON_SRC, SHARE_TAGS]);
     dom.stuckScroll = await page.evaluate(findStuckScrollers);
     // the share card's picture is checked with the other links (on the audit's own base when local)
-    if (dom.ogImage) dom.urls.push(onBase(dom.ogImage, BASE));
+    if (dom.ogImage) dom.urls.push(new URL(onBase(dom.ogImage, BASE), BASE + pg.path).href); // may be page-relative
     if (dom.overflow > 0) fail(where, `horizontal overflow ${dom.overflow}px`);
     if (dom.noAlt.length) fail(where, `img without alt: ${dom.noAlt.join(', ')}`);
-    if (dom.h1 !== 1) fail(where, `${dom.h1} <h1> elements`);
+    if (dom.h1 !== (pg.h1 ?? 1)) fail(where, `${dom.h1} <h1> elements`);
     if (dom.skip) fail(where, `heading level skipped ${dom.skip}`);
     if (!dom.desc && pg.name !== '404') fail(where, 'no meta description');
     // the head is the same at every viewport: report it once
-    if (pg.name !== '404' && vp.name === 'desktop') for (const m of shareProblems({ ...dom, path: pg.path })) fail(where, m);
+    if (pg.name !== '404' && !pg.standalone && vp.name === 'desktop') for (const m of shareProblems({ ...dom, path: pg.path })) fail(where, m);
     if (dom.stuckScroll.length) fail(where, `scrolls but takes no keyboard focus: ${dom.stuckScroll.join(', ')}`);
     if (COUNTER && !dom.counter) fail(where, 'visitor counter missing (deploy adds it when a token is set)');
     if (!LIVE && dom.counter) fail(where, 'visitor counter in the source page; only tools/deploy.mjs may add it');
