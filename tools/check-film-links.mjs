@@ -134,6 +134,15 @@ test('the live pages are in the sitemap once and the footer links the hub', () =
   assert.ok(readFileSync(join(ROOT, 'index.html'), 'utf8').includes('<a href="ambience/live/">Live scenes</a>'), 'home footer');
 });
 
+test('the privacy page and its sitemap date are not older than its live-scene line', () => {
+  const page = readFileSync(join(ROOT, 'privacy/index.html'), 'utf8');
+  if (!page.includes('../ambience/live/')) return;
+  const updated = (/<b>last updated (\d{4}-\d{2}-\d{2})<\/b>/.exec(page) || [])[1];
+  const lastmod = (/<loc>https:\/\/greenfieldstudio\.org\/privacy\/<\/loc><lastmod>([^<]+)</.exec(readFileSync(join(ROOT, 'sitemap.xml'), 'utf8')) || [])[1];
+  assert.ok(updated >= '2026-12-01', `page says last updated ${updated}`);
+  assert.ok(lastmod >= updated, `sitemap lastmod ${lastmod} is older than the page date ${updated}`);
+});
+
 let failed = 0;
 for (const [name, fn] of tests) {
   try { await fn(); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name}\n${e.stack || e}`); }
