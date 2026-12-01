@@ -1,6 +1,11 @@
 {
   "shorts": [
     {
+      "id": "y60h82Phth8",
+      "title": "the slowest hole in one",
+      "published": "2026-12-01"
+    },
+    {
       "id": "n7vKVO7Ge1Y",
       "title": "one shot across the laser grid",
       "published": "2026-11-30"
@@ -24,11 +29,6 @@
       "id": "qCVZgaGmokc",
       "title": "the champ took 3. can you beat it?",
       "published": "2026-11-25"
-    },
-    {
-      "id": "J1DiQTbiZQs",
-      "title": "one shot. one portal. in.",
-      "published": "2026-11-24"
     }
   ]
 }
