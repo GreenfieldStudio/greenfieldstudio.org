@@ -248,7 +248,7 @@ const SHELL_TOP = `<header class="site-header">
   </header>`;
 
 /** One film's page, HTML. `others` = the other films, newest first. `cfg` = tools/film-pages.json entry. */
-export function renderFilmPage(f, others, cfg = {}) {
+export function renderFilmPage(f, others, cfg = {}, liveScene = '') {
   const name = displayTitle(f);
   const s = secondsOf(f);
   const sp = specs(f);
@@ -353,7 +353,7 @@ ${head({ title, desc, url, ogImage: `${SITE_URL}/assets/media/ambience/films/${f
         </a>
         <div class="btn-row" style="margin-top:24px">
           <a class="btn btn--brass btn--lg" href="${CHANNEL}?sub_confirmation=1" rel="noopener">Subscribe on YouTube</a>
-          <a class="btn btn--lg" href="${watch}" rel="noopener">Watch on YouTube</a>
+          <a class="btn btn--lg" href="${watch}" rel="noopener">Watch on YouTube</a>${liveScene ? `\n          <a class="btn btn--lg" href="../live/${liveScene}/">Try it live: rain window</a>` : ''}
         </div>
         <p class="muted" style="margin-top:14px;font-size:15px">The player loads from YouTube only when you press play.</p>
       </div>
@@ -406,6 +406,21 @@ export const passIdsNear = (cfgFile) => {
 export const gateCfg = (cfg, pass) => Object.fromEntries(Object.entries(cfg).filter(([id]) => pass.has(id)));
 
 /**
+ * Film slug -> live browser scene, read from the scene package's ambience/live/links.json (the scene's film and
+ * its alsoFilms). No file, or a scene without its page, means no link; a file that does not parse throws.
+ * The button text names the one scene on the site, so only that scene gets it.
+ */
+export function liveScenesBySlug(site) {
+  const file = join(site, 'ambience', 'live', 'links.json');
+  if (!existsSync(file)) return {};
+  const out = {};
+  const scene = (JSON.parse(readFileSync(file, 'utf8')).scenes || {})['rain-window'];
+  if (!scene || !existsSync(join(site, 'ambience', 'live', 'rain-window', 'index.html'))) return out;
+  for (const film of [scene.film, ...(scene.alsoFilms || [])]) if (film && film.slug) out[film.slug] = 'rain-window';
+  return out;
+}
+
+/**
  * Write (or, with check, compare) every film's page, the share images and the sitemap block.
  * Returns the list of problems when checking.
  */
@@ -414,10 +429,11 @@ export function syncFilmPages({ site, db, cfgFile, check }) {
   const cfg = gateCfg(existsSync(cfgFile) ? JSON.parse(readFileSync(cfgFile, 'utf8')) : {}, passIdsNear(cfgFile));
   const problems = [];
   const films = db.films.filter((f) => f.slug);
+  const live = liveScenesBySlug(site);
   for (const f of films) {
     const others = films.filter((o) => o.id !== f.id);
     const page = join(site, 'ambience', f.slug, 'index.html');
-    const html = renderFilmPage(f, others, cfg[f.id]);
+    const html = renderFilmPage(f, others, cfg[f.id], live[f.slug]);
     if (check) {
       if (!existsSync(page)) { problems.push(`missing ambience/${f.slug}/index.html`); continue; }
       const have = readFileSync(page, 'utf8');

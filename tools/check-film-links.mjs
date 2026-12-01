@@ -9,9 +9,11 @@
  * No network, nothing written.
  */
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import * as lib from './lib/film-pages.mjs';
 import { renderFilmPage, worldLink, WORLD_LINKS } from './lib/film-pages.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -94,6 +96,42 @@ test('the licensing page lists every Cabin film, with a link to its page', () =>
   const cabin = films.filter((f) => worldLink(f)?.world === 'cabin');
   assert.ok(cabin.length >= 3, `cabin films: ${cabin.map((f) => f.slug)}`);
   for (const f of cabin) assert.ok(lic.includes(`<a class="link-arrow" href="../ambience/${f.slug}/">`), `licensing page does not list ${f.slug}`);
+});
+
+// ── the live scene (ambience/live/, WR-1272) ──────────────────────────────────
+const TRY = '<a class="btn btn--lg" href="../live/rain-window/">Try it live: rain window</a>';
+
+test('exactly the two cabin pages the scene package names carry one "Try it live" link, with no tracking', () => {
+  const have = films.filter((f) => readFileSync(join(ROOT, 'ambience', f.slug, 'index.html'), 'utf8').includes('Try it live')).map((f) => f.slug).sort();
+  assert.deepEqual(have, ['cozy-halloween-cabin-ambience', 'cozy-halloween-cabin-sleep']);
+  for (const slug of have) assert.equal(readFileSync(join(ROOT, 'ambience', slug, 'index.html'), 'utf8').split(TRY).length - 1, 1, slug);
+});
+
+test('syncFilmPages writes that link itself, so the daily refresh keeps it', () => {
+  const problems = lib.syncFilmPages({ site: ROOT, db, cfgFile: join(ROOT, 'tools', 'film-pages.json'), check: true });
+  assert.deepEqual(problems, []);
+  assert.deepEqual(Object.keys(lib.liveScenesBySlug(ROOT)).sort(), ['cozy-halloween-cabin-ambience', 'cozy-halloween-cabin-sleep']);
+});
+
+test('no link without the package or its scene page; a broken links.json fails loudly', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'live-'));
+  try {
+    assert.deepEqual(lib.liveScenesBySlug(dir), {});
+    mkdirSync(join(dir, 'ambience', 'live', 'rain-window'), { recursive: true });
+    const links = join(dir, 'ambience', 'live', 'links.json');
+    writeFileSync(links, JSON.stringify({ scenes: { 'rain-window': { film: { slug: 'a' } } } }));
+    assert.deepEqual(lib.liveScenesBySlug(dir), {}, 'a scene with no page');
+    writeFileSync(join(dir, 'ambience', 'live', 'rain-window', 'index.html'), '<!doctype html>');
+    assert.deepEqual(lib.liveScenesBySlug(dir), { a: 'rain-window' });
+    writeFileSync(links, '{ not json');
+    assert.throws(() => lib.liveScenesBySlug(dir), SyntaxError);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('the live pages are in the sitemap once and the footer links the hub', () => {
+  const sitemap = readFileSync(join(ROOT, 'sitemap.xml'), 'utf8');
+  for (const p of ['ambience/live/', 'ambience/live/rain-window/']) assert.equal(sitemap.split(`<loc>https://greenfieldstudio.org/${p}</loc>`).length - 1, 1, p);
+  assert.ok(readFileSync(join(ROOT, 'index.html'), 'utf8').includes('<a href="ambience/live/">Live scenes</a>'), 'home footer');
 });
 
 let failed = 0;

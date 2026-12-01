@@ -8,8 +8,8 @@
 import { rng } from '../shared/prng.js';
 import { Pink, OnePole, Drift, NoiseTicks } from '../shared/dsp.js';
 
-// Overall trim: puts the 600 s render at about -22 LUFS at the default volume (audio.js DEFAULT_VOLUME 0.8).
-const MASTER = 1.35;
+// Overall trim: puts the 600 s render at about -23 LUFS at the default volume (audio.js DEFAULT_VOLUME 0.8).
+const MASTER = 3.63;
 
 // Mixer (W55): one gain per layer group, 0..1. 1 is today's mix, so the top of a slider is never louder than the default.
 //   glass: patter, body, glass ticks and fat drops; wind: the gusts. Gains glide over ~50 ms (no zipper noise).
@@ -30,14 +30,15 @@ export function createVoice(sampleRate, seed = 'rain-window', opts = {}) {
   // Patter: two independent pink sources (wide stereo), band 1.4-9 kHz, plus a low-passed body under 700 Hz.
   const pinkL = new Pink(R('pinkL')), pinkR = new Pink(R('pinkR')), pinkB = new Pink(R('pinkB'));
   const hiL = [new OnePole(sr, 1400), new OnePole(sr, 1400)], hiR = [new OnePole(sr, 1400), new OnePole(sr, 1400)];
-  const loL = new OnePole(sr, 9000), loR = new OnePole(sr, 9000);
+  // Muffled behind glass (owner 3/5, Nov 24): two cascaded low-passes at 3.2 kHz keep the energy above 6 kHz small.
+  const loL = [new OnePole(sr, 3200), new OnePole(sr, 3200)], loR = [new OnePole(sr, 3200), new OnePole(sr, 3200)];
   const bodyLp = [new OnePole(sr, 700), new OnePole(sr, 700)], bodyHp = new OnePole(sr, 70);
   const shimmerL = new Drift(R('shimmerL'), sr, { lo: 0.85, hi: 1.15, every: 1.6, glide: 0.6 });
   const shimmerR = new Drift(R('shimmerR'), sr, { lo: 0.85, hi: 1.15, every: 1.6, glide: 0.6 });
 
   // Glass ticks (many, small, bright) and fat drops (rarer, lower, longer).
   const ticks = new NoiseTicks(R('ticks'), R('ticksNoise'), sr,
-    { rate: 11, hzLo: 2400, hzHi: 7500, qLo: 2, qHi: 6, decayLo: 0.0006, decayHi: 0.0028, gainLo: 0.06, gainHi: 0.5, voices: 12 });
+    { rate: 11, hzLo: 1800, hzHi: 4500, qLo: 2, qHi: 6, decayLo: 0.0006, decayHi: 0.0028, gainLo: 0.06, gainHi: 0.5, voices: 12 });
   const fat = new NoiseTicks(R('fat'), R('fatNoise'), sr,
     { rate: 1.6, hzLo: 900, hzHi: 2400, qLo: 3, qHi: 8, decayLo: 0.003, decayHi: 0.009, gainLo: 0.08, gainHi: 0.45, voices: 4 });
 
@@ -45,7 +46,7 @@ export function createVoice(sampleRate, seed = 'rain-window', opts = {}) {
   const pinkW = new Pink(R('wind'));
   const gust = new Drift(R('gust'), sr, { lo: 0, hi: 1, every: 7, glide: 2.8 });
   const windPan = new Drift(R('windPan'), sr, { lo: 0.3, hi: 0.7, every: 15, glide: 8 });
-  const windLp = [new OnePole(sr, 300), new OnePole(sr, 300)], windHp = new OnePole(sr, 45);
+  const windLp = [new OnePole(sr, 300), new OnePole(sr, 300)], windHp = new OnePole(sr, 35);
 
   const out = [0, 0];
   let n = 0;
@@ -56,10 +57,10 @@ export function createVoice(sampleRate, seed = 'rain-window', opts = {}) {
         const k = rain.next();
 
         // Patter: high band (two cascaded high-passes for a steeper edge), shimmer per side.
-        let l = loL.lp(hiL[1].hp(hiL[0].hp(pinkL.next()))) * shimmerL.next();
-        let r = loR.lp(hiR[1].hp(hiR[0].hp(pinkR.next()))) * shimmerR.next();
+        let l = loL[1].lp(loL[0].lp(hiL[1].hp(hiL[0].hp(pinkL.next())))) * shimmerL.next();
+        let r = loR[1].lp(loR[0].lp(hiR[1].hp(hiR[0].hp(pinkR.next())))) * shimmerR.next();
         const body = bodyHp.hp(bodyLp[1].lp(bodyLp[0].lp(pinkB.next())));
-        const pat = 0.62 * k * k;
+        const pat = 0.34 * k * k; // broadband bed cut (was 0.62)
         out[0] = l * pat + body * 0.16 * k;
         out[1] = r * pat + body * 0.16 * k;
 

@@ -16,7 +16,7 @@ import { mountMixer } from '../shared/mixer.js';
 const sound = mountSound({ el: document.getElementById('sound'), worklet: 'sound.worklet.js', processor: 'wa-rain-window', seed: 'rain-window' });
 mountControls({ stage: document.getElementById('stage'), sound });
 mountMixer({ el: document.getElementById('sound'), sound, key: 'wa-mix-rain-window',
-  layers: [{ id: 'glass', label: 'Rain on glass' }, { id: 'wind', label: 'Wind' }] });
+  layers: [{ id: 'glass', label: 'Rain on glass', def: 0.8 }, { id: 'wind', label: 'Wind', def: 0.6 }] });
 window.WAFunnel.mount(document.getElementById('card'), 'rain-window', { base: '../../', linksUrl: '../links.json' });
 
 const HIGHP = `#ifdef GL_FRAGMENT_PRECISION_HIGH

@@ -10,7 +10,7 @@
 
 export function loadMix(storage, key, layers) {
   const mix = {};
-  for (const l of layers) mix[l.id] = 1;
+  for (const l of layers) mix[l.id] = Number.isFinite(l.def) ? Math.min(1, Math.max(0, l.def)) : 1; // l.def: optional start level
   try {
     const saved = JSON.parse(storage.getItem(key) || 'null');
     if (saved && typeof saved === 'object') {

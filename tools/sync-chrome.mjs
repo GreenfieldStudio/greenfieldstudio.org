@@ -102,6 +102,7 @@ function footer(p, withStrip) {
           <ul>
             <li><a href="${p}minigolf-pro/">Minigolf Pro</a></li>
             <li><a href="${p}ambience/">Greenfield Ambience</a></li>
+            <li><a href="${p}ambience/live/">Live scenes</a></li>
             <li><a href="${p}wallpapers/">Wallpapers</a></li>
             <li><a href="${p}journal/">Journal</a></li>
           </ul>
