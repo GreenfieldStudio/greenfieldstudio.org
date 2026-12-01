@@ -140,6 +140,7 @@ test('a live page marked noindex is not in the sitemap, and the footer links the
 test('the privacy page and its sitemap date are not older than its live-scene line', () => {
   const page = readFileSync(join(ROOT, 'privacy/index.html'), 'utf8');
   if (!page.includes('../ambience/live/')) return;
+  assert.ok(page.includes('sound-mix sliders'), 'only the mix sliders are stored, not the volume slider');
   const updated = (/<b>last updated (\d{4}-\d{2}-\d{2})<\/b>/.exec(page) || [])[1];
   const lastmod = (/<loc>https:\/\/greenfieldstudio\.org\/privacy\/<\/loc><lastmod>([^<]+)</.exec(readFileSync(join(ROOT, 'sitemap.xml'), 'utf8')) || [])[1];
   assert.ok(updated >= '2026-12-01', `page says last updated ${updated}`);
