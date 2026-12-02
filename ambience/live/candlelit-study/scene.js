@@ -13,7 +13,8 @@ import { rng } from '../shared/prng.js';
 import { startOffset } from '../shared/clock.js';
 import { createRain, FLOATS_PER_INSTANCE, PX } from '../rain-window/drops.js';
 import { createCandle, layout, studyRain, SCALE, MOTES, motesAt, BOOKS, BOOK_DEPTH_K, STEAM, steamAt, REVEAL,
-  deskShadowR, meltDrop, poolAt, dripsAt, DRIPS, STUDY, LEAF, studyAt, leafPoly, penPoint } from './candle.js';
+  deskShadowR, meltDrop, poolAt, dripsAt, DRIPS, STUDY, LEAF, studyAt, leafPoly, penPoint, setPoems } from './candle.js';
+import { ATLAS, rasterPoem, buildAtlas } from './hand.js';
 import { exteriorPhases, fallRatios } from './exterior.js';
 import { PLASTER_URL, PLASTER_UNIT, plasterSupported, withPlaster, loadPlaster } from './plaster.js';
 import { mountSound } from '../shared/audio.js';
@@ -223,11 +224,15 @@ uniform vec4 uDrip;            // wax drip: centre x, length below the rim, half
 uniform vec4 uMelt;            // WR-1868: how far the burn has lowered the rim (pane units), the wax pool's growth 0..1 (the rim uCandle.z and the flame are already lowered)
 uniform vec4 uDr[6];           // WR-1868: new drips: x across the front face (-1..1), length run, rim drop at their start, half width (candle.js dripsAt)
 uniform float uDrS[6];         // and how far each has set (0 liquid .. 1 solid)
-uniform vec4 uPage;            // WR-1869: left page seed, right page seed, lines written on the right page, seconds since the pencil began
-uniform vec4 uPage2;           // seconds a line takes, marks fade (reduced motion), the turning leaf's front seed, its back seed
+#ifdef POEM_MAP
+uniform sampler2D uPoem;       // WR-1869: the poems' ink atlas (hand.js buildAtlas): R coverage, G time in its line, B line, A density
+#endif
+uniform vec4 uPage;            // WR-1869: left page poem, right page poem (cells of the atlas, -1 none), the right page's clock (line + fraction; 99 all written), how far behind it ink is still wet
+uniform vec4 uPage2;           // unused, marks fade (reduced motion), the turning leaf's front poem, its back poem
 uniform vec4 uLeafT;           // leaf on 0/1, eased turn e 0..1
 uniform vec4 uLx[4], uLz[4];   // the turning leaf's cross section: 16 points, x from the fold and z above the desk line (candle.js leafPoly)
-uniform vec4 uPen;             // the pencil's contact point on the page (x, y), its glow 0..1, its lift above the page
+uniform vec4 uPen;             // the pen's nib on the page (x, y), its presence 0..1, its lift above the page
+uniform vec4 uPen2;            // pen: 1 drawing / 0.5 resting / 0 hopping, the pen's lean (radians from vertical), 0, 0
 uniform vec3 uMoteCell;        // dust mote cell size per layer, pane units (candle.js MOTES)
 uniform vec4 uMoteW[3];        // per layer: common wander x, y (cells), unused, unused
 uniform vec4 uMoteE[3];        // per layer: eddy 1 x, y, eddy 2 x, y (cells)
@@ -488,36 +493,32 @@ float pageZ(float s, float side, float v, float pb) {
   float rip = 0.012 * sin(v * 7.0 + s * 4.0) * smoothstep(0.1, 0.5, s);
   return pb * (g + curl + rip);
 }
-// WR-1869: the pencil's marks on a page (side +1 right, -1 left; s 0 fold .. 1 fore-edge; v 0..1 front to back). ${STUDY.LINES} rows of
-// strokes in word-like groups, no letters: each stroke a wobbling line whose height and frequency come from a hash of its group
-// and the page's seed. written: lines done (0..${STUDY.LINES}); penT, Tl: seconds since the pen began and a line's seconds, for the glow
-// of strokes the pen has just laid (it takes ${STUDY.GLOW_S} s to go; candle.js studyAt writes a line in ${1 - STUDY.RET} of its time).
-// Returns (ink 0..1, glow 0..1).
-vec2 pageMarks(float side, float s, float v, float seed, float written, float penT, float Tl) {
-  float ln = floor((${gf(STUDY.ROW0)} - v) / ${gf(STUDY.ROW_STEP)} + 0.5);
-  if (ln < 0.0 || ln > ${gf(STUDY.LINES - 1)}) return vec2(0.0);
+// WR-1869 round 2: the poem on a page (side +1 right, -1 left; s 0 fold .. 1 fore-edge; v 0..1 front to back; cell: the poem's cell in
+// the atlas, -1 none). The page's text area is a ${gf(STUDY.U_SPAN)} wide block from s ${gf(STUDY.U0)} (the left page runs the other way, towards the fold) and
+// from v ${gf(STUDY.V_BOT)} to ${gf(STUDY.V_TOP)}. prog: the right page's clock, line + fraction of the line (candle.js studyAt); a texel is ink once its own
+// line + time (B, G of the atlas) is behind it, so exactly what the pen has passed is written. wet: how far behind prog ink is still wet.
+// Returns (ink 0..1, sheen of wet ink 0..1, dryness 0 wet .. 1 dry); the colour of the ink is paperShade's.
+vec3 pageInk(float side, float s, float v, float cell, float prog, float wet) {
+#ifdef POEM_MAP
   float a = side > 0.0 ? (s - ${gf(STUDY.U0)}) / ${gf(STUDY.U_SPAN)} : (${gf(STUDY.U0 + STUDY.U_SPAN)} - s) / ${gf(STUDY.U_SPAN)};
-  if (a < 0.0 || a > 1.0) return vec2(0.0);
-  float wr = written - ln;
-  if (wr <= 0.0) return vec2(0.0);
-  float rev = wr >= 1.0 ? 1.0 : 1.0 - smoothstep(wr - 0.006, wr + 0.006, a);
-  float c = a * 10.0 + 4.0 * hash2(vec2(seed * 91.0, ln + 3.0));
-  float cell = floor(c), fr = c - cell;
-  vec3 h = vec3(hash2(vec2(cell + seed * 37.0, ln * 1.7 + 0.3)), hash2(vec2(cell * 1.3 + seed * 53.0, ln + 7.1)), hash2(vec2(cell + seed * 17.0 + 9.0, ln * 2.3)));
-  float keep = step(0.14, h.x) * smoothstep(0.0, 0.12, fr) * smoothstep(1.0, 0.86, fr);
-  float vi = ${gf(STUDY.ROW0)} - ${gf(STUDY.ROW_STEP)} * ln;
-  float wob = (0.0009 + 0.0016 * h.y) * sin(a * (150.0 + 120.0 * h.z) + 6.28 * h.x) + 0.0006 * sin(a * 430.0 + 6.28 * h.y);
-  float d = abs((v - vi) * uTentD - wob), w = max(0.0007, 0.55 * uPx);
-  float ink = (1.0 - smoothstep(w, w + 0.9 * uPx, d)) * keep * rev;
-  float age = penT - (ln + ${gf(1 - STUDY.RET)} * a) * Tl;
-  float gl = age >= 0.0 ? exp(-age / ${gf(STUDY.GLOW_S)}) : 0.0;
-  float aura = (1.0 - smoothstep(0.0, 6.0 * w + 2.0 * uPx, d)) * keep * rev;
-  return vec2(ink, ink * gl * 0.9 + aura * gl * 0.30);
+  float tv = (${gf(STUDY.V_TOP)} - v) / ${gf(STUDY.V_TOP - STUDY.V_BOT)};
+  if (cell < -0.5 || a < 0.0 || a > 1.0 || tv < 0.0 || tv > 1.0) return vec3(0.0, 0.0, 1.0);
+  vec2 q = clamp(vec2(a, tv), vec2(0.0015), vec2(0.9985));
+  vec4 t = texture2D(uPoem, (vec2(mod(cell + 0.5, ${gf(ATLAS.COLS)}) - 0.5, floor((cell + 0.5) / ${gf(ATLAS.COLS)})) + q) / vec2(${gf(ATLAS.COLS)}, ${gf(ATLAS.ROWS)}));
+  float key = floor(t.b * 255.0 / 32.0) + t.g;
+  float rev = 1.0 - smoothstep(prog - 0.0035, prog + 0.0035, key);
+  float behind = max(prog - key, 0.0);
+  float fresh = exp(-behind / max(wet, 1e-3)) * step(prog, 90.0);
+  float ink = t.r * rev * (0.80 + 0.20 * t.a);
+  return vec3(ink, ink * fresh, 1.0 - fresh);
+#else
+  return vec3(0.0, 0.0, 1.0);
+#endif
 }
 // WR-1860 / WR-1869: the lit paper of a page or of the turning leaf, with the marks laid on it (mk: ink, glow), n the visible face's
 // normal (x, up, depth), ldn the unit vector to the flame, nearB its inverse-square strength. The leaf and the page use this one
 // function, so a leaf that has not lifted yet is the page it lies on.
-vec3 paperShade(float bs, float bside, float v, vec3 n, vec3 ldn, float nearB, vec2 p, vec2 mk) {
+vec3 paperShade(float bs, float bside, float v, vec3 n, vec3 ldn, float nearB, vec2 p, vec3 mk) {
   float lam = smoothstep(-0.30, 0.95, dot(n, ldn));   // WR-1860: a soft ramp, not a hard clamp: the clamp drew a vertical shade edge on the right page
   // WR-1860 (owner Dec 2: the pages look hatched): 24 hard-edged text rows were 3 px apart at the live tier and
   // beat into a hatch. Now 11 soft rows (about 7 px), faint, with soft word breaks, so the sheet's own shading
@@ -528,7 +529,8 @@ vec3 paperShade(float bs, float bside, float v, vec3 n, vec3 ldn, float nearB, v
   float word = smoothstep(0.25, 0.60, noise(vec2(bs * 14.0 + bside * 3.0, floor(v * 11.0) * 3.7)));
   float margin = smoothstep(0.12, 0.20, bs) * smoothstep(0.88, 0.80, bs) * smoothstep(0.08, 0.16, v) * smoothstep(0.92, 0.84, v);
   vec3 paper = vec3(0.78, 0.69, 0.52) * (0.95 + 0.06 * noise(p * 300.0)) * (1.0 - 0.07 * lineM * word * margin);
-  paper *= 1.0 - 0.62 * mk.x;                                        // graphite
+  // WR-1869 round 2: iron-gall ink: black-brown while it is wet, drying to a warm brown (mk.z 0 wet .. 1 dry), soaked into the paper
+  paper = mix(paper, mix(vec3(0.012, 0.009, 0.009), vec3(0.17, 0.105, 0.062), mk.z) * (0.9 + 0.2 * noise(p * 600.0)), clamp(mk.x, 0.0, 1.0) * 0.96);
   float gut = 1.0 - 0.60 * exp(-bs / 0.12);                         // the fold's own shade, a wide soft ramp
   gut *= 0.86 + 0.14 * smoothstep(0.0, 0.45, bs);                    // the leaf rises from the fold to its crest
   gut *= 1.0 - 0.20 * smoothstep(0.55, 1.0, bs);                     // and falls away to the outer edge
@@ -537,7 +539,7 @@ vec3 paperShade(float bs, float bside, float v, vec3 n, vec3 ldn, float nearB, v
   float rimB = exp(-(1.0 - ${gf(LEAF.INSET)} - v) / 0.04);                        // the back edge, turned to the flame
   return paper * gut * (AMB * 1.5 + FIRE * uFl.z * (nearB * (0.12 + 2.2 * lam) + 0.07))
     + FIRE * uFl.z * 0.10 * rimB * lam * nearB * 6.0
-    + vec3(1.0, 0.80, 0.42) * 0.55 * mk.y;                           // the glow of strokes just laid
+    + vec3(1.0, 0.80, 0.50) * mk.y * (0.025 + 0.22 * nearB * lam);   // the wet sheen of the ink just laid: a faint glint of the flame, the ink itself stays the darkest
 }
 // WR-1865 (owner Dec 2: the three books "look sideways ... 2D, like inside a bookshelf"): the stack is three boxes lying on the desk
 // (candle.js BOOKS), seen from a camera a little above it like the open book: screen y = height z + depth d / ${BOOK_DEPTH_K}. Each
@@ -1094,8 +1096,9 @@ void main() {
               float dzdx = dzds * bside / hwB * 1.2;
               vec3 n = normalize(vec3(-dzdx, 1.0, 0.0));
               // WR-1869: the page's own marks (the left page: the last leaf's back, all written; the right: what the pencil has laid so far)
-              vec2 mk = bside > 0.0 ? pageMarks(1.0, bs, v, uPage.y, uPage.z, uPage.w, uPage2.x) : pageMarks(-1.0, bs, v, uPage.x, 9.0, 1.0e4, uPage2.x);
-              mk *= uPage2.y;
+              vec3 mk = bside > 0.0 ? pageInk(1.0, bs, v, uPage.y, uPage.z, uPage.w) : pageInk(-1.0, bs, v, uPage.x, 99.0, 1.0);
+              mk.x *= bside > 0.0 ? 1.0 : 0.55;           // the left page's poem is an earlier one: faded
+              mk.xy *= uPage2.y;
               bcol = paperShade(bs, bside, v, n, ldn, nearB, p, mk);
               bcov = clamp((yBack - dyp) / uPx + 0.5, 0.0, 1.0) * covX;
             }
@@ -1139,7 +1142,8 @@ void main() {
         vec3 ldrL = vec3(fc.x - p.x, uFlame.w - uTent.y, (uCandle.y - uTent.y - 0.5 * DbL) * 3.0);
         float nearL = 0.05 / (dot(ldrL, ldrL) + 0.02);
         vec3 ldnL = normalize(ldrL);
-        vec2 mkL = front ? pageMarks(1.0, bestS, bestV, uPage2.z, 9.0, 1.0e4, uPage2.x) : pageMarks(-1.0, bestS, bestV, uPage2.w, 9.0, 1.0e4, uPage2.x);
+        vec3 mkL = front ? pageInk(1.0, bestS, bestV, uPage2.z, 99.0, 1.0) : pageInk(-1.0, bestS, bestV, uPage2.w, 99.0, 1.0);
+        mkL.x *= front ? 1.0 : 0.55;
         vec3 lc = paperShade(bestS, front ? 1.0 : -1.0, bestV, nv, ldnL, nearL, p, mkL);
         lc += vec3(1.0, 0.62, 0.30) * uFl.z * 1.6 * nearL * (0.25 + max(dot(-nv, ldnL), 0.0)) * vec3(0.78, 0.69, 0.52);   // the flame shining through the sheet
         float lcov = clamp((bestV - ${gf(LEAF.INSET)}) * DbL / uPx + 0.5, 0.0, 1.0) * clamp((${gf(1 - LEAF.INSET)} - bestV) * DbL / uPx + 0.5, 0.0, 1.0);
@@ -1148,33 +1152,45 @@ void main() {
       }
     }
   }
-  // WR-1869: the magical pencil, small and floating above the right page: it never touches the paper, a faint shadow follows it. A
-  // painted barrel with a gold ferrule, a wooden cone, a graphite point; a soft warm glow gathers at the point (eased in and out by
-  // candle.js studyAt, never a flash). Its direction is fixed (leaning to the right, away from the writer's hand).
+  // WR-1869 round 2 (owner Dec 2: "make the pen bolder"): the pen over the right page. Its nib is on the page where the ink is being laid
+  // (uPen.xy, candle.js penPoint) and lifts in the hops between words; a soft shadow and the heel of the writing hand follow it, and
+  // it leans a little further as the hand moves right (uPen2.y). It is eased in and out by candle.js studyAt, never a flash.
   if (uPen.z > 0.002) {
-    float en = uPen.z;
-    vec2 tip = vec2(uPen.x, uPen.y + 0.006 + uPen.w);
-    vec2 ax = normalize(vec2(0.32, 0.947)), pr = vec2(-ax.y, ax.x);
-    vec2 sq = (p - vec2(uPen.x + 0.003, uPen.y - 0.001)) / vec2(0.011, 0.0028);
-    col *= 1.0 - 0.32 * en * exp(-dot(sq, sq));
+    float en = uPen.z, lift = uPen.w;
+    vec2 sp = uPen.xy;                                           // where the nib touches the page
+    vec2 tip = vec2(sp.x, sp.y + lift);
+    vec2 ax = vec2(sin(uPen2.y), cos(uPen2.y)), pr = vec2(-ax.y, ax.x);   // along the barrel (up and to the right, away from the writer's hand), across it
+    // its shadow on the page (softer the higher the pen is) and the heel of the writing hand resting below and to the right of the nib
+    vec2 sb = sp + vec2(0.004, -0.003), sd = normalize(vec2(ax.x, ax.y * 0.32));
+    float ds = length(p - sb - sd * clamp(dot(p - sb, sd), 0.0, 0.040));
+    float shK = en / (1.0 + 80.0 * lift);
+    col *= 1.0 - 0.30 * shK * exp(-pow(ds / (0.0042 + 0.9 * lift), 2.0));
+    vec2 he = (p - (sp + vec2(0.040, -0.016))) / vec2(0.034, 0.011);
+    col *= 1.0 - 0.13 * en * exp(-dot(he, he) * 1.4) * (0.55 + 0.45 * uPen2.x);
     vec2 q = p - tip;
     float al = dot(q, ax), ac = dot(q, pr);
-    float L1 = 0.010, L2 = 0.052, hwP = 0.0028;
-    float hwA = al < L1 ? hwP * max(al, 0.0) / L1 : hwP;
-    if (al > -uPx && al < L2 + uPx) {
-      float pc = clamp((hwA - abs(ac)) / uPx + 0.5, 0.0, 1.0) * clamp(al / uPx + 0.5, 0.0, 1.0) * clamp((L2 - al) / uPx + 0.5, 0.0, 1.0);
-      vec3 base = vec3(0.10, 0.36, 0.38);
-      if (al < 0.0035) base = vec3(0.16, 0.16, 0.18);
-      else if (al < L1) base = vec3(0.80, 0.62, 0.40);
-      else if (al > L2 - 0.014 && al < L2 - 0.005) base = vec3(0.82, 0.64, 0.24);
+    float LP = 0.115, hwA;
+    // a fountain pen: a gold nib, a black grip, a gold ring, a lacquered barrel, a gold cap ring (zones along the axis, hw = half width)
+    if (al < 0.017) hwA = 0.0041 * pow(max(al, 0.0) / 0.017, 0.75);
+    else if (al < 0.042) hwA = 0.0041 + 0.0004 * (al - 0.017) / 0.025;
+    else hwA = 0.0056 - 0.0005 * smoothstep(0.105, LP, al);
+    if (al > -uPx && al < LP + uPx) {
+      float pc = clamp((hwA - abs(ac)) / uPx + 0.5, 0.0, 1.0) * clamp(al / uPx + 0.5, 0.0, 1.0) * clamp((LP - al) / uPx + 0.5, 0.0, 1.0);
+      vec3 base = vec3(0.20, 0.030, 0.040); float gold = 0.0;                 // the barrel: dark red lacquer
+      if (al < 0.017) { base = vec3(0.86, 0.66, 0.26); gold = 1.0; if (abs(ac) < 0.00022 && al > 0.004) base *= 0.35; }   // the nib and its slit
+      else if (al < 0.040) base = vec3(0.035, 0.032, 0.034);                  // the grip: black resin
+      else if (al < 0.0455 || (al > 0.106 && al < 0.111)) { base = vec3(0.88, 0.68, 0.28); gold = 1.0; }   // gold rings
+      else if (al > 0.111) base = vec3(0.04, 0.035, 0.036);
       float cs = clamp(ac / max(hwA, 1e-4), -1.0, 1.0);
       vec2 toF = normalize(fc - tip);
-      float lamP = 0.30 + 0.70 * clamp(0.55 * sqrt(1.0 - cs * cs) + 0.65 * cs * dot(toF, pr), 0.0, 1.0);
-      vec3 pc3 = base * (AMB * 1.4 + FIRE * uFl.z * (0.22 + 1.3 * lamP)) + vec3(1.0, 0.82, 0.50) * 0.45 * exp(-al / 0.018);
+      float lamP = 0.25 + 0.75 * clamp(0.50 * sqrt(1.0 - cs * cs) + 0.70 * cs * dot(toF, pr), 0.0, 1.0);
+      float hs = clamp(0.75 * dot(toF, pr), -0.75, 0.75);
+      float spec = pow(max(1.0 - abs(cs - hs) * 2.2, 0.0), gold > 0.5 ? 3.0 : 7.0);
+      vec3 pc3 = base * (AMB * 1.5 + FIRE * uFl.z * (0.18 + 1.5 * lamP)) + FIRE * uFl.z * spec * (gold > 0.5 ? vec3(1.0, 0.82, 0.45) * 0.85 : vec3(1.0, 0.85, 0.70) * 0.60);
       col = mix(col, pc3, pc * en);
     }
-    float rq = dot(q, q);
-    col += vec3(1.0, 0.80, 0.46) * en * (0.85 * exp(-rq / 0.00010) + 0.16 * exp(-rq / 0.0014));
+    float rq = dot(p - sp, p - sp);
+    col += vec3(1.0, 0.78, 0.44) * en * uPen2.x * (0.20 * exp(-rq / 0.000045) + 0.05 * exp(-rq / 0.0009));   // a faint warm gleam where the ink leaves the nib
   }
   // The cup: glazed stoneware, speckled, with an unglazed foot and a handle away from the flame. Lit from behind and to
   // the left, so its left side glows, a glaze highlight runs down it, and the desk pool bounces warmth onto its base.
@@ -1507,6 +1523,7 @@ const steamX = new Float32Array(STEAM.STRANDS * STEAM.N), steamD = new Float32Ar
 const dripV = new Float32Array(4 * DRIPS.MAX), dripS = new Float32Array(DRIPS.MAX);   // WR-1868 uniforms
 const leafX = new Float32Array(16), leafZ = new Float32Array(16);                      // WR-1869 leaf cross section (4 vec4 each)
 const REDUCED = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;   // WR-1869: no flying leaf, the pages swap under a slow dip
+const POEM_UNIT = 9;   // WR-1869: after the plaster map's unit 8
 let last = candle.at(0);
 let mapDrawn = false;   // whether the last composite draw used the photographic map (loaded is not yet drawn)
 window.WA_STUDY = { candle, layout, stats: () => sim.stats(), instanced: null };
@@ -1519,7 +1536,8 @@ run({
     const pBg = program(gl, FULLSCREEN_VS, BG_FS);
     const pDrop = program(gl, DROP_VS, DROP_FS);
     const mapOk = plasterSupported(gl);
-    const pComp = program(gl, FULLSCREEN_VS, withPlaster(COMP_FS, mapOk));
+    const poemsOk = gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS) > POEM_UNIT;   // WR-1869: a tenth sampler would not link on a 9-unit device: the pages stay blank
+    const pComp = program(gl, FULLSCREEN_VS, withPlaster((poemsOk ? '#define POEM_MAP\n' : '') + COMP_FS, mapOk));
     const tri = fullscreenTriangle(gl);
     const bg = renderTarget(gl, 1, 1), hRT = renderTarget(gl, 1, 1);
     const inst = ctx.version === 2
@@ -1563,6 +1581,25 @@ run({
     // The photographic plaster map (WR-1552), after page load; the wall stays procedural until and unless it arrives.
     const plaster = mapOk ? loadPlaster(gl, new URL(PLASTER_URL, import.meta.url).href) : null;
     if (plaster) glCount.textures++;
+    // WR-1869 round 2: the poems (poems.json, edit freely) are laid out and rasterised once into one atlas texture (hand.js); until
+    // it arrives, and if it cannot (no file, too few texture units), the pages stay blank and the pen stays away (candle.js studyAt).
+    const poemTex = poemsOk ? gl.createTexture() : null;
+    if (poemTex) {
+      glCount.textures++;
+      gl.bindTexture(gl.TEXTURE_2D, poemTex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 0]));
+      Promise.resolve().then(() => fetch(new URL('poems.json', import.meta.url).href)).then((r) => r.json()).then((j) => {
+        if (!gl.isTexture(poemTex)) return;
+        const atlas = buildAtlas(setPoems(j.poems).map(rasterPoem));
+        gl.bindTexture(gl.TEXTURE_2D, poemTex);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, atlas.w, atlas.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, atlas.data);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        window.WA_STUDY.poems = j.poems.length;
+      }).catch((e) => { window.WA_STUDY.poemError = String(e); });
+    }
     window.WA_STUDY.plaster = plaster;
     mapDrawn = false;   // a rebuilt scene has drawn nothing yet
     let W = 1, Hh = 1, hw = 1, hh = 1;
@@ -1672,8 +1709,12 @@ run({
         gl.uniform1fv(pComp.loc('uDrS'), dripS);
         // WR-1869: the open book's clock (candle.js studyAt): the pencil's marks, the turning leaf, the pencil itself.
         const bk = studyAt(candle.key, f.t, REDUCED);
-        gl.uniform4f(pComp.loc('uPage'), bk.seedLb, bk.seedRb, bk.written, bk.penT);
-        gl.uniform4f(pComp.loc('uPage2'), bk.Tl, bk.fade, bk.seedLeafF, bk.seedLeafB);
+        if (poemTex) {
+          gl.activeTexture(gl.TEXTURE0 + POEM_UNIT); gl.bindTexture(gl.TEXTURE_2D, poemTex);
+          gl.uniform1i(pComp.loc('uPoem'), POEM_UNIT);
+        }
+        gl.uniform4f(pComp.loc('uPage'), bk.leftId, bk.rightId, bk.prog, bk.freshSpan);
+        gl.uniform4f(pComp.loc('uPage2'), 0, bk.fade, bk.frontId, bk.backId);
         gl.uniform4f(pComp.loc('uLeafT'), bk.turning ? 1 : 0, bk.e, 0, 0);
         if (bk.turning) {
           const lf = leafPoly(bk.e, L.tent.hw, L.tent.h);
@@ -1683,6 +1724,7 @@ run({
         }
         const pp = penPoint(bk.pen, L.tent);
         gl.uniform4f(pComp.loc('uPen'), pp.x, pp.y, bk.pen.on, bk.pen.lift);
+        gl.uniform4f(pComp.loc('uPen2'), bk.pen.down, 0.55 + 0.25 * bk.pen.a, 0, 0);   // the pen leans a little further as the hand moves right
         gl.uniform4f(pComp.loc('uFl'), last.tipX * SCALE, last.len, last.bright, last.waxX * SCALE);
         gl.uniform2f(pComp.loc('uFl2'), last.curl * SCALE, last.wide);
         gl.uniform4f(pComp.loc('uBooks'), L.books.x0, L.books.y0, L.books.x1, L.books.y1);

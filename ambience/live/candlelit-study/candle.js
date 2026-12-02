@@ -12,6 +12,8 @@
 // 21 mm after nine, the rim and the flame lower together, a wax pool grows and drips run (dripsAt). Layout values stay the unburnt ones.
 // Units: metres for the flame, pane units (canvas height = 1, x in [0, aspect], y up) for the layout; SCALE converts.
 
+import { PAGE, TEX, ATLAS, layoutPoem, penAtTime } from './hand.js';
+
 const TWO32 = 4294967296;
 
 export const SCALE = 1 / 0.6;             // pane units per metre at the candle (the frame is 0.6 m tall there)
@@ -270,7 +272,9 @@ export function layout(aspect) {
     cup: { x: candleX + 0.83, base: 0.12, r: 0.030, h: 0.062 },
     // WR-1552 item 2: the open book is drawn by the shader (no sprite). x, y0: centre of its front edge on the desk; hw: half
     // the width over the two boards; h: the page block's crest height above the board; dd: the book's depth on screen.
-    tent: { x: candleX - 0.285, y0: 0.06, hw: 0.15, h: 0.026, dd: 0.075 },
+    // WR-1869 round 2 (owner Dec 2: readable poems): the page is read at the live tier, so the book is larger: a half width of
+    // 0.31 where the desk has room (the gap left of the saucer, 0.14 from the candle), as the same camera sees it (depth and crest scale with the width).
+    tent: ((hw) => ({ x: candleX - 0.14 - hw, y0: 0.04, hw, h: 0.13 * hw, dd: 0.58 * hw }))(Math.min(0.31, Math.max(0.15, (candleX - 0.14 - 0.04) / 2))),
     // An old drip down the pillar's left face (QD 2026-10-25 fix 2): centre x, length below the rim, half width at the
     // rim, radius of the bead at its foot (about 100 x 24 px on a 4K frame; QD 2026-10-26 fix 4 thickened it from 18 px).
     drip: { x: candleX - 0.55 * cr, len: 0.048, w: 0.0055, bead: 0.0066 },
@@ -362,15 +366,42 @@ export function dripsAt(key, t) {
   return out;
 }
 
-// WR-1869 (owner Dec 2: "a magical pencil write into the book and then pages are moving to the next"). The open book is drawn
-// by the shader (scene.js); this is its clock. Time is cut into slots of SLOT_S seconds. In every slot: a small glowing pencil
-// appears above the right page (APPEAR_S), writes LINES lines of marks left to right (no letters: strokes in word-like groups),
-// fades (FADE_S), and after a pause the right leaf turns over the fold onto the left page (TURN_S, slow, with its free edge
-// trailing). Start, writing time, pause and turn time are hashed per slot (all 53 bits of the slot index), so the turns fall at
-// irregular times and no two slots are alike; the marks' seeds are hashed too, so no page repeats. The leaf's back becomes the
-// next left page, so the book is continuous across slots. Everything is a function of t: nothing is stored, nothing wraps.
-export const STUDY = { SLOT_S: 360, LINES: 5, W0: [25, 95], WR: [30, 55], FADE_S: 5, APPEAR_S: 3, HOLD: [10, 40], TURN: [7, 10],
-  RET: 0.2, GLOW_S: 5, ROW0: 0.84, ROW_STEP: 0.135, U0: 0.14, U_SPAN: 0.72 };
+// WR-1869 (owner Dec 2: "a magical pencil write into the book and then pages are moving to the next"; round 2, Q40: "make the pen
+// bolder and let it write some beautiful readable poetry ... a variety of a few"). The open book is drawn by the shader
+// (scene.js); this is its clock. Time is cut into slots of SLOT_S seconds. In every slot a pen appears above the right page
+// (APPEAR_S), writes that slot's poem (poems.json, laid out and timed by hand.js: word by word, line by line, lifting between
+// strokes, resting at commas and full stops), lifts away (FADE_S), and after a pause (the reader's time) the right leaf turns over
+// the fold onto the left page (TURN, slow, with its free edge trailing). Which poem a slot writes, when the pen starts, how
+// fast it goes and the pause and turn times are hashed per slot (all 53 bits of the slot index): the poems come in a shuffled
+// order, every poem once per cycle of poems (never the same one twice in a row), no two slots alike. The leaf's front is the
+// poem just written; its back is the previous poem (the left page that follows), so the book is continuous across slots and
+// the left page always shows an earlier poem, faded. Everything is a function of t: nothing is stored, nothing wraps.
+export const STUDY = { SLOT_S: 210, W0: [6, 36], SPEED_J: 0.08, FADE_S: 5, APPEAR_S: 3, HOLD: [12, 40], TURN: [8, 11], FRESH_S: 2.2,
+  U0: PAGE.U0, U_SPAN: PAGE.U_SPAN, V_TOP: PAGE.V_TOP, V_BOT: PAGE.V_BOT };
+let POEMS = [];
+// Install the poems (poems.json's "poems"); scene.js after the fetch, the tests from the file. Returns the laid-out poems.
+export function setPoems(list) {
+  POEMS = (list || []).slice(0, ATLAS.COLS * ATLAS.ROWS).map(layoutPoem);
+  return POEMS;
+}
+export const getPoems = () => POEMS;
+// The poem written on the right page of slot s (s may be down to -2 * count: the earlier left pages): the poems in a hashed shuffle
+// per cycle of count slots, so each appears once per cycle; any two slots up to two apart carry different poems (the left page, the
+// right page and the leaf never show the same poem): a cycle's first two poems are swapped for later ones when they equal one of the
+// last two of the cycle before (needs five poems or more, so the last two of a cycle are never touched by its own fix).
+export function poemOf(key, s) {
+  const n = POEMS.length;
+  if (!n) return -1;
+  const q = s + 2 * n, c = Math.floor(q / n), j = q - c * n;
+  const raw = (cy) => Array.from({ length: n }, (_, k) => k).sort((a, b) => h01(key, 130, cy * 16 + a) - h01(key, 130, cy * 16 + b) || a - b);
+  const p = raw(c);
+  if (c > 0 && n >= 5) {
+    const prev = raw(c - 1), swap = (a, b) => { const x = p[a]; p[a] = p[b]; p[b] = x; };
+    for (let i = 2; p[0] === prev[n - 1] || p[0] === prev[n - 2]; i++) swap(0, i);
+    for (let i = 2; p[1] === prev[n - 1]; i++) swap(1, i);
+  }
+  return p[j];
+}
 // The page geometry the shader draws (scene.js: tcb, inset). Kept here so the pencil and the leaf use the same numbers.
 export const LEAF = { N: 15, TCB: 0.0065, INSET: 0.035, BEND: 0.55 };
 // Page height above the cover board at s (0 fold .. 1 fore-edge), side -1 left / +1 right, v 0..1 front to back (scene.js pageZ).
@@ -380,39 +411,43 @@ export function pageZ(s, side, v, pb) {
   const rip = 0.012 * Math.sin(v * 7 + s * 4) * sstep(0.1, 0.5, s);
   return pb * (g + curl + rip);
 }
+// The events of slot s (seconds into the slot): the pen starts at w0 and writes poem `poem` at its own pace (the poem's speed in
+// poems.json, times a hashed +-SPEED_J), is done at w1, lifts away, and the leaf turns from tt0 to tt1.
 function studyIn(key, s) {
   const r = (ch) => h01(key, ch, s), lerp = (a, b, x) => a + (b - a) * x;
-  const w0 = lerp(STUDY.W0[0], STUDY.W0[1], r(120)), wd = lerp(STUDY.WR[0], STUDY.WR[1], r(121));
-  const tt0 = w0 + wd + STUDY.FADE_S + lerp(STUDY.HOLD[0], STUDY.HOLD[1], r(122));
-  return { w0, w1: w0 + wd, tt0, tt1: tt0 + lerp(STUDY.TURN[0], STUDY.TURN[1], r(123)),
-    seedLb: s === 0 ? h01(key, 112, 0) : h01(key, 111, s - 1), seedRb: r(113), seedBack: r(111), seedNextR: h01(key, 113, s + 1) };
+  const poem = poemOf(key, s), L = POEMS[poem];
+  const sj = 1 + STUDY.SPEED_J * (2 * r(121) - 1), w0 = lerp(STUDY.W0[0], STUDY.W0[1], r(120)), w1 = w0 + L.duration / sj;
+  const tt0 = w1 + STUDY.FADE_S + lerp(STUDY.HOLD[0], STUDY.HOLD[1], r(122));
+  return { poem, L, sj, w0, w1, tt0, tt1: tt0 + lerp(STUDY.TURN[0], STUDY.TURN[1], r(123)) };
 }
 // The book and the pencil at time t. reduced: prefers-reduced-motion: no leaf flies; the pages swap under a slow dip (fade 1 -> 0 -> 1).
-// Page marks: written = lines done (0..LINES, the pen's line plus its fraction), penT = seconds since the pen began (for the glow of
-// fresh strokes), Tl = seconds a line takes. Pen: on 0..1 (appear / fade), line (float row), u (0..1 along it), lift (pane units).
+// Pages are poem indices (poems.json order; -1 none): leftId / rightId the two pages, frontId / backId the turning leaf's faces.
+// prog: the right page's clock (line + fraction of that line, what hand.js rasterPoem's G and B compare with; 99 = all written),
+// freshSpan: how far behind prog the ink still reads as wet, in the same units. Pen: on 0..1 (appear / fade), a (0..1 along the text
+// area), v (page depth), lift (pane units), down (1 drawing, 0.5 resting, 0 hopping). While the leaf flies the right page is the next
+// poem, blank (prog 0). The pen position follows the poem's own timeline (hand.js penAtTime).
 export function studyAt(key, t, reduced = false) {
   if (!Number.isFinite(t) || t < 0) t = 0;
-  const s = Math.floor(t / STUDY.SLOT_S), lt = t - s * STUDY.SLOT_S, ev = studyIn(key, s), N = STUDY.LINES;
-  const wd = ev.w1 - ev.w0, Tl = wd / N, x = Math.min(Math.max((lt - ev.w0) / Tl, 0), N);
-  const i = Math.min(Math.floor(x), N - 1), uf = x - i;
-  let along, line = i, written = lt < ev.w0 ? 0 : N;
-  if (lt >= ev.w0 && lt < ev.w1) {
-    if (uf < 1 - STUDY.RET) { along = uf / (1 - STUDY.RET); written = i + along; }
-    else { const r = sstep(0, 1, (uf - (1 - STUDY.RET)) / STUDY.RET); written = i + 1; along = i < N - 1 ? 1 - r : 1; line = i < N - 1 ? i + r : i; }
-  } else { along = lt < ev.w0 ? 0 : 1; line = lt < ev.w0 ? 0 : N - 1; }
-  const on = sstep(ev.w0 - STUDY.APPEAR_S, ev.w0, lt) * (1 - sstep(ev.w1, ev.w1 + STUDY.FADE_S, lt));
-  const lift = (1 - sstep(ev.w0 - STUDY.APPEAR_S, ev.w0, lt)) * 0.04 + sstep(ev.w1, ev.w1 + STUDY.FADE_S, lt) * 0.05;
-  const o = { slot: s, lt, Tl, penT: lt - ev.w0, written, fade: 1, turning: false, e: 0, seedLb: ev.seedLb, seedRb: ev.seedRb, seedLeafF: 0, seedLeafB: 0,
-    pen: { on, line, u: along, lift } };
-  if (lt >= ev.tt1) { o.seedLb = ev.seedBack; o.seedRb = ev.seedNextR; o.written = 0; o.penT = lt - ev.w0; }
+  const s = Math.floor(t / STUDY.SLOT_S), lt = t - s * STUDY.SLOT_S;
+  const o = { slot: s, lt, leftId: -1, rightId: -1, frontId: -1, backId: -1, prog: 0, freshSpan: 0, fade: 1, turning: false, e: 0,
+    pen: { on: 0, a: 0, v: STUDY.V_TOP, lift: 0.05, down: 0 }, poem: -1 };
+  if (!POEMS.length) return o;
+  const ev = studyIn(key, s), L = ev.L, id = (k) => poemOf(key, k);
+  const tw = (lt - ev.w0) * ev.sj, pn = penAtTime(L, tw), wk = sstep(ev.w0 - STUDY.APPEAR_S, ev.w0, lt), gone = sstep(ev.w1, ev.w1 + STUDY.FADE_S, lt);
+  o.poem = ev.poem; o.leftId = id(s - 2); o.rightId = ev.poem;
+  o.prog = lt < ev.w0 ? 0 : lt >= ev.w1 ? 99 : pn.prog;
+  o.freshSpan = STUDY.FRESH_S * ev.sj / L.lineSecs;
+  o.pen = { on: wk * (1 - gone), a: pn.x / TEX.W, v: PAGE.V_TOP - (PAGE.V_TOP - PAGE.V_BOT) * (pn.y / TEX.H),
+    lift: (1 - wk) * 0.04 + gone * 0.05 + pn.hop * 0.011, down: lt < ev.w0 || lt >= ev.w1 ? 0 : pn.down };
+  if (lt >= ev.tt1) { o.leftId = id(s - 1); o.rightId = id(s + 1); o.prog = 0; }
   else if (lt >= ev.tt0) {
     const tau = (lt - ev.tt0) / (ev.tt1 - ev.tt0);
     if (reduced) {
       o.fade = (2 * tau - 1) ** 2;
-      if (tau >= 0.5) { o.seedLb = ev.seedBack; o.seedRb = ev.seedNextR; o.written = 0; }
+      if (tau >= 0.5) { o.leftId = id(s - 1); o.rightId = id(s + 1); o.prog = 0; }
     } else {
       o.turning = true; o.e = tau * tau * tau * (tau * (6 * tau - 15) + 10);
-      o.seedLeafF = ev.seedRb; o.seedLeafB = ev.seedBack; o.seedRb = ev.seedNextR; o.written = 0;
+      o.frontId = ev.poem; o.backId = id(s - 1); o.rightId = id(s + 1); o.prog = 0;
     }
   }
   return o;
@@ -437,6 +472,6 @@ export function leafPoly(e, hw, pb) {
 }
 // Where the pen's tip touches the page (screen pane units), for a studyAt() state and a layout().tent.
 export function penPoint(pen, tent) {
-  const s = STUDY.U0 + STUDY.U_SPAN * pen.u, v = STUDY.ROW0 - STUDY.ROW_STEP * pen.line;
+  const s = STUDY.U0 + STUDY.U_SPAN * pen.a, v = pen.v;
   return { x: tent.x + tent.hw * s, y: tent.y0 + LEAF.TCB + pageZ(s, 1, v, tent.h) + v * tent.dd };
 }
