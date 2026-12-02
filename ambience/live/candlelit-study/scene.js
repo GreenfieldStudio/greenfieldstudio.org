@@ -5,17 +5,24 @@
 // res: plaster wall and walnut desk lit by the candle (inverse-square falloff, the pillar's own shadow on the desk, wax
 // glow), the arched window (deep reveal, wooden frame, mullion and transom, drops refracting the exterior and catching
 // the flame), the pillar with a molten pool whose highlight follows the flame, the flame itself and a smooth halo.
-// Phases: sky 2400 s, fall 60 s, sway 47 s (whole harmonics only). The flame comes from candle.js (random access).
+// The outside's clocks (sky, tree sway, distant rain) are sums of waves with incommensurate periods (exterior.js, WR-1876).
+// The flame comes from candle.js (random access).
 import { run } from '../shared/core.js';
 import { program, fullscreenTriangle, FULLSCREEN_VS, renderTarget, glCount } from '../shared/gl.js';
 import { rng } from '../shared/prng.js';
 import { startOffset } from '../shared/clock.js';
 import { createRain, FLOATS_PER_INSTANCE, PX } from '../rain-window/drops.js';
 import { createCandle, layout, studyRain, SCALE, MOTES, motesAt, BOOKS, BOOK_DEPTH_K, STEAM, steamAt, REVEAL } from './candle.js';
-import { PLASTER_URL, PLASTER_UNIT, plasterSupported, withPlaster, loadPlaster } from './plaster.js';
+import { exteriorPhases, fallRatios } from './exterior.js';
+import { PLASTER_URL,PLASTER_UNIT, plasterSupported, withPlaster, loadPlaster } from './plaster.js';
 import { mountSound } from '../shared/audio.js';
 import { mountControls } from '../shared/controls.js';
 import { mountMixer } from '../shared/mixer.js';
+
+const FALL_K = fallRatios();
+// WR-1874: how the room's soft light follows the flame (the average of the flame's brightness over TAPS seconds back, its
+// swing GAIN times larger: a candle's bounce off the walls moves more than the flame's own light on a nearby surface).
+const ROOM = { TAPS: [0, 0.075, 0.15, 0.225, 0.3], GAIN: 1.6, MIN: 0.85, MAX: 1.15 };
 
 // Rain on the arched window, a quiet room tone, now and then the candle's soft sputter (sound.js).
 const sound = mountSound({ el: document.getElementById('sound'), worklet: 'sound.worklet.js', processor: 'wa-candlelit-study', seed: 'candlelit-study' });
@@ -49,7 +56,9 @@ float gnoise(vec2 p) {
 
 // (1) Exterior in window-local coordinates: x in [0, uAspect] (window width / height), y up in [0, 1].
 const BG_FS = HIGHP + `varying vec2 vUv;
-uniform float uAspect, uSky, uFall, uSway;
+uniform float uAspect;
+uniform vec3 uSkyF;            // WR-1876: each wave's phase as a fraction of its cycle (exterior.js)
+uniform vec4 uSwayF, uFallF, uFallK;
 const float TAU = 6.2831853;
 ` + NOISE + `
 float conifers(vec2 p, float cell, float base, float hmin, float hmax, float seed, float sway, float soft) {
@@ -70,7 +79,11 @@ float conifers(vec2 p, float cell, float base, float hmin, float hmax, float see
 }
 void main() {
   vec2 p = vec2(vUv.x * uAspect, vUv.y);
-  float a = TAU * uSky / 2400.0, sw = TAU * uSway / 47.0;
+  // WR-1876: no exterior cycle repeats within 10 h. The clouds drift on three circles (periods 2143, 3749, 4472 s), the trees
+  // sway on four waves and the streaks fall in four classes (exterior.js holds the periods and the closest-return rule).
+  vec3 sk = TAU * uSkyF;
+  float cA = (cos(sk.x) + 0.6 * cos(sk.y) + 0.4 * cos(sk.z)) * 0.5, sA = (sin(sk.x) + 0.6 * sin(sk.y) + 0.4 * sin(sk.z)) * 0.5;
+  vec4 sw = TAU * uSwayF;
   // WR-1552 (owner Dec 2): a night with depth. A moonlit sky behind thin cloud, then four layers of land from far to near,
   // each darker and clearer than the one behind it and each melting into mist at its foot: far hills, far conifers, near
   // hills, near conifers; a few far-off lit windows and out-of-focus lamps; fine rain hanging in the air (two layers).
@@ -79,15 +92,16 @@ void main() {
   vec2 mp = vec2(0.64 * uAspect, 0.79);                      // the moon, behind the cloud
   vec2 dm = p - mp;
   float md2 = dot(dm, dm);
-  float cl = fbm(vec2(p.x * 1.7 + 0.8 * cos(a), p.y * 3.4 + 0.8 * sin(a)));
-  float cl2 = fbm(vec2(p.x * 4.4 - 0.5 * sin(a), p.y * 9.0 + 0.5 * cos(a)) + 3.0);
+  float cl = fbm(vec2(p.x * 1.7 + 0.8 * cA, p.y * 3.4 + 0.8 * sA));
+  float cl2 = fbm(vec2(p.x * 4.4 - 0.5 * sA, p.y * 9.0 + 0.5 * cA) + 3.0);
   float cover = smoothstep(0.36, 0.72, 0.65 * cl + 0.35 * cl2);   // 0 clear sky, 1 cloud
   float cloudBand = smoothstep(0.30, 0.55, p.y);
   col = mix(col, vec3(0.20, 0.23, 0.30), 0.55 * cover * cloudBand);
   col += vec3(0.36, 0.43, 0.60) * (0.26 * exp(-md2 * 30.0) + 0.10 * exp(-md2 * 4.5)) * (1.0 - 0.45 * cover);   // halo, cloud-lit
   col += vec3(0.30, 0.34, 0.42) * cover * exp(-md2 * 7.0) * 0.45;                                              // the cloud's moonlit face
   col += vec3(0.80, 0.84, 0.92) * (1.0 - smoothstep(0.012, 0.050, sqrt(md2))) * (1.0 - 0.70 * cover) * 0.40;    // the disc, soft and veiled
-  float sway = 0.004 * sin(sw + p.x * 0.7) + 0.002 * sin(2.0 * sw + p.x * 2.3);   // whole harmonic: seamless at 47 s
+  float sway = 0.0028 * sin(sw.x + p.x * 0.7) + 0.0018 * sin(sw.y + p.x * 1.9 + 1.3)
+             + 0.0012 * sin(sw.z + p.x * 2.3 + 2.1) + 0.0008 * sin(sw.w + p.x * 3.1 + 0.7);   // four incommensurate waves (WR-1876)
   vec3 haze = vec3(0.23, 0.26, 0.33);
   // Far hills: a long soft ridge, the most hazed layer.
   float r1 = 0.40 + 0.075 * (fbm(vec2(p.x * 2.3, 2.0)) - 0.5) * 2.0 + 0.012 * sin(p.x * 11.0);
@@ -106,12 +120,12 @@ void main() {
   col += vec3(1.0, 0.66, 0.30) * step(0.70, lh) * (0.85 * exp(-dot(ld, ld) * 9000.0) + 0.16 * exp(-dot(ld, ld) * 700.0));
   // Near hills, clearer and darker, with a mist bank between them and the far layer.
   float fog2 = smoothstep(r2, r2 - 0.12, p.y);
-  col = mix(col, haze * 0.95, 0.34 * exp(-pow((p.y - r2 + 0.03) / 0.045, 2.0)) * (0.7 + 0.5 * fbm(vec2(p.x * 3.0 + 0.4 * sin(a), 2.0))));
+  col = mix(col, haze * 0.95, 0.34 * exp(-pow((p.y - r2 + 0.03) / 0.045, 2.0)) * (0.7 + 0.5 * fbm(vec2(p.x * 3.0 + 0.4 * sA, 2.0))));
   col = mix(col, mix(vec3(0.100, 0.125, 0.165), haze, 0.12 + 0.35 * fog2), 1.0 - smoothstep(r2 - 0.003, r2 + 0.003, p.y));
   // Near conifers: the darkest layer, in front.
   float midRow = conifers(p, 0.08, 0.12 + 0.03 * fbm(vec2(p.x * 1.3, 4.0)), 0.16, 0.34, 23.0, sway * 0.6, 0.006);
   col = mix(col, vec3(0.085, 0.108, 0.130), midRow);
-  col = mix(col, vec3(0.21, 0.24, 0.29), 0.40 * exp(-p.y * 5.0) * (0.8 + 0.4 * fbm(vec2(p.x * 3.0 + 0.4 * sin(a), p.y * 8.0))));
+  col = mix(col, vec3(0.21, 0.24, 0.29), 0.40 * exp(-p.y * 5.0) * (0.8 + 0.4 * fbm(vec2(p.x * 3.0 + 0.4 * sA, p.y * 8.0))));
   // Out-of-focus lamps close to the glass (a porch light, a lit window far down the valley): soft warm discs.
   vec2 b1 = (p - vec2(0.24 * uAspect, 0.31)), b2 = (p - vec2(0.82 * uAspect, 0.43)), b3 = (p - vec2(0.55 * uAspect, 0.22));
   col += vec3(1.0, 0.62, 0.28) * (0.11 * (1.0 - smoothstep(0.030, 0.042, length(b1))) + 0.07 * (1.0 - smoothstep(0.020, 0.030, length(b2)))
@@ -124,7 +138,12 @@ void main() {
     float cellX = floor(px * dens);
     float rnd = hash2(vec2(cellX, 5.0 + 9.0 * float(k)));
     float speed = 4.0 + floor(rnd * 4.0) + 2.0 * float(k);
-    float yy = fract(p.y * 3.0 + uFall / 60.0 * speed * 3.0 + rnd);
+    // WR-1876: the columns fall in four classes, each with its own lap time (uFallK = lap time / 60 s); the laps per cycle are
+    // rounded to whole numbers so every class wraps seamlessly, and the speed stays within a few percent of the old one.
+    float cc = floor(hash2(vec2(cellX, 31.0 + 7.0 * float(k))) * 4.0);
+    float fcyc = cc < 0.5 ? uFallF.x : cc < 1.5 ? uFallF.y : cc < 2.5 ? uFallF.z : uFallF.w;
+    float fk = cc < 0.5 ? uFallK.x : cc < 1.5 ? uFallK.y : cc < 2.5 ? uFallK.z : uFallK.w;
+    float yy = fract(p.y * 3.0 + fcyc * floor(speed * 3.0 * fk + 0.5) + rnd);
     float streak = smoothstep(0.0, 0.02, yy) * (1.0 - smoothstep(0.03, 0.09 + 0.04 * float(k), yy)) * (1.0 - smoothstep(0.1, 0.35, abs(fract(px * dens) - 0.5)));
     col += (k == 0 ? vec3(0.036, 0.040, 0.046) : vec3(0.050, 0.054, 0.062)) * streak * step(k == 0 ? 0.55 : 0.72, rnd);
   }
@@ -181,6 +200,7 @@ const COMP_FS = HIGHP + `varying vec2 vUv;
 uniform sampler2D uBg, uH;
 uniform vec2 uHTexel;          // one texel of the drop target, in window uv
 uniform float uAspect, uWinAspect, uSpring, uDesk, uShadowR, uGrain;
+uniform float uRoom;           // WR-1874: the room's soft light, 1 +- a few percent, following the flame (smoothed, 0.3-3 Hz)
 uniform float uPx;             // one canvas pixel in pane units (edge coverage)
 uniform vec4 uWin;            // window opening x0, sill, x1, top
 uniform vec4 uCandle;          // pillar centre x, base y, rim y, radius
@@ -290,7 +310,7 @@ vec3 wallLight(vec2 p) {
   vec2 d = p - flameC();
   float r2 = dot(d, d);
   float grade = (1.0 - 0.18 * smoothstep(0.5, 1.0, p.y)) * (1.0 - 0.15 * smoothstep(0.4, 1.2, abs(d.x)));
-  return NIGHT * grade + FIRE * uFl.z * 0.045 / (r2 + 0.04) + FILL * uFl.z * 0.30 * exp(-r2 / 0.22);
+  return NIGHT * grade * uRoom + FIRE * uFl.z * 0.045 / (r2 + 0.04) + FILL * uFl.z * 0.30 * exp(-r2 / 0.22);
 }
 // Trowelled lime plaster as relief, not as albedo (QD 2026-10-24 fix 1: fbm albedo read as smoke). Height: overlapping
 // a broad undulation, two layers of trowel swipes (soft-edged plateaus from thresholded noise, stretched and gently
@@ -353,7 +373,7 @@ vec3 wallLightN(vec2 p, vec3 n, float cav) {
   vec3 lc = normalize(vec3(d, 0.2)), lf = normalize(vec3(d, 0.5)), ln = normalize(vec3(0.85 * normalize(dw), gz));
   float rc = max(dot(n, lc), 0.0) / lc.z, rf = max(dot(n, lf), 0.0) / lf.z, rn = max(dot(n, ln), 0.0) / ln.z;
   float lift = 1.0 + 0.90 * side + 0.45 * sideL * smoothstep(0.55, 0.95, p.y);   // window light bounced back off the room (QD 2026-10-24 fix 5)
-  return (NIGHT * grade * lift * rn + FIRE * uFl.z * 0.045 / (r2 + 0.04) * rc + FILL * uFl.z * 0.30 * exp(-r2 / 0.22) * rf) * cav;
+  return (NIGHT * grade * lift * rn * uRoom + FIRE * uFl.z * 0.045 / (r2 + 0.04) * rc + FILL * uFl.z * 0.30 * exp(-r2 / 0.22) * rf) * cav;
 }
 // One leather-bound book seen from its spine (u along the spine, v across its thickness, both 0-1) under light L: a
 // rounded spine, two gilt bands, its own tint, and grain, rubbed gilt and sheen set by its roughness (QD 2026-10-24
@@ -780,6 +800,7 @@ void main() {
   // The corner where the desk meets the wall gets a little less of the room's light on both sides (QD 2026-10-27 fix 8:
   // the seam read as a hard black line); the edge itself gets one pixel of coverage.
   col *= 1.0 - 0.14 * exp(-max(p.y - uDesk, 0.0) / 0.010);
+  col *= 1.0 - 0.22 * (1.0 - smoothstep(0.0, 0.0012, p.y - uDesk)) * step(uDesk, p.y);   // WR-1872: the crease where wall meets desk lip
   vec3 wallC = col;
   if (p.y < uDesk + 0.5 * uPx) {
     float dz = (p.y - uCandle.y) * 3.0;                   // screen height below the back edge -> depth on the desk
@@ -844,30 +865,36 @@ void main() {
     // WR-1552 item 4 (owner Dec 2: the wood is too dense and busy, make it an elegant real table): three wide planks (two
     // quiet joints), few long growth lines that drift slowly along the board, a calm figure, almost no pores; the finish
     // is satin (the broad warm sheen below), not a game texture.
+    // WR-1872 (audit: the desk read as stacked paper bands): four boards of unequal width, wider towards the viewer, with real
+    // seams (below), a growth line that is a soft wave, not a sawtooth, and long streaks along the board instead of terraces.
     float dd = uDesk - p.y, b0 = 0.0, bw = 0.05, bi = 0.0;
-    for (int i = 0; i < 3; i++) {
-      bw = (0.100 + 0.050 * hash2(vec2(float(i), 1.9))) * (0.8 + 1.6 * b0);
-      if (dd < b0 + bw || i == 2) break;
+    for (int i = 0; i < 4; i++) {
+      bw = i == 0 ? 0.047 : i == 1 ? 0.060 : i == 2 ? 0.073 : 0.090;   // 0.27 in all: the desk's depth
+      if (dd < b0 + bw || i == 3) break;
       b0 += bw;
       bi += 1.0;
     }
     float bt = dd - b0, bb = b0 + bw - dd;                 // to this board's back and front edge
     float sb = bi;
     float hb1 = hash2(vec2(sb, 27.5)), hb2 = hash2(vec2(sb, 5.3)), rough = hash2(vec2(sb, 6.1));
-    float tint = 0.90 + 0.18 * hb1;
-    float lines = dd * (62.0 + 22.0 * hb2) + 2.2 * fbm(vec2(p.x * 0.60 + sb * 5.1, dd * 3.0))
+    float tint = 0.89 + 0.22 * hb1;                         // each board its own tone, about +-11 %
+    float lines = dd * (150.0 + 50.0 * hb2) + 2.2 * fbm(vec2(p.x * 0.60 + sb * 5.1, dd * 3.0))
                 + 0.9 * fbm(vec2(p.x * 1.8 + sb * 3.7, dd * 11.0))
                 + (0.6 + 1.2 * hb1) * exp(-pow((p.x - 0.5 - 1.1 * hb2) / (0.30 + 0.25 * rough), 2.0));
-    float lt = fract(lines / 3.14159);
-    float ring = smoothstep(0.0, 0.80, lt) * (1.0 - 0.45 * smoothstep(0.84, 1.0, lt));
+    float ring = 0.5 + 0.5 * (0.7 * cos(2.0 * lines) + 0.3 * cos(5.3 * lines + 1.7));   // WR-1872: a soft wave (the sawtooth's hard drop was the terrace edge)
+    float streaks = fbm(vec2(p.x * 0.45 + sb * 3.1, dd * 90.0));                          // long irregular streaks along the board
     float figure = (0.93 + 0.14 * fbm(vec2(p.x * 0.9 + sb * 2.3, dd * 6.0))) * (0.95 + 0.10 * fbm(vec2(p.x * 0.5 + sb, dd * 70.0)));
     float pores = noise(vec2(p.x * 40.0, dd * 400.0));
     // The back board meets the wall, not another board: no seam line there (QD 2026-10-27 fix 8). A joint is a fine, soft line.
-    float seam = mix(bi > 0.5 ? 0.80 : 1.0, 1.0, smoothstep(0.0, 0.0030, bt)) * mix(0.88, 1.0, smoothstep(0.0, 0.0016, bb));
+    // WR-1872: a seam is a dark groove about 2 px wide (uneven along its length) with a thin lit arris on the board in front of it.
+    float groove = 0.34 + 0.22 * noise(vec2(p.x * 7.0 + sb * 11.0, 3.3));
+    float seam = (bi > 0.5 ? 1.0 - groove * (1.0 - smoothstep(0.0004, 0.0015, bt)) : 1.0)
+               * (bi < 2.5 ? 1.0 - groove * (1.0 - smoothstep(0.0004, 0.0015, bb)) : 1.0)
+               * (1.0 + (bi > 0.5 ? 0.13 * smoothstep(0.0013, 0.0021, bt) * (1.0 - smoothstep(0.0021, 0.0040, bt)) : 0.0));
     // A worn lane where forearms rest, front middle: the varnish rubbed thin (lighter, duller), fine scratches along it.
     float lane = smoothstep(0.17, 0.03, p.y) * exp(-pow((p.x - 1.0) / 0.32, 2.0));
     float scratch = smoothstep(0.72, 0.92, noise(vec2(p.x * 9.0 + sb, p.y * 1500.0)));
-    float wood = tint * (0.74 + 0.36 * ring) * figure * (0.97 - 0.04 * rough + 0.05 * pores) * seam;
+    float wood = tint * (0.90 + 0.17 * ring) * (0.90 + 0.20 * streaks) * figure * (0.97 - 0.04 * rough + 0.05 * pores) * seam;
     wood *= (1.0 + 0.08 * lane) * (1.0 - 0.12 * lane * scratch);
     vec3 walnut = mix(vec3(0.36, 0.225, 0.125), vec3(0.34, 0.225, 0.150), hb2) * wood;
     // An old tea ring where the cup stood before: a thin dark circle on the desk plane, broken in places, faintly
@@ -890,7 +917,7 @@ void main() {
     // A higher blue floor, a little more towards the viewer (the open room behind the camera): the desk front read
     // black, 83 % of the bottom rows under grey 20 (QD 2026-10-26 fix 2). Direct light 0.12 -> 0.14 (QD5 fix 3: the per-board
     // tint of the new desk wood dropped the pool to 1.23x outside).
-    vec3 L = AMB * (2.2 + 1.6 * smoothstep(0.14, 0.0, p.y)) + FIRE * uFl.z * (0.14 * lambert / d2 * rimT * lit + glow + bounce) + sideFill(p);
+    vec3 L = AMB * (2.2 + 1.6 * smoothstep(0.14, 0.0, p.y)) * uRoom + FIRE * uFl.z * (0.14 * lambert / d2 * rimT * lit + glow + bounce) + sideFill(p);
     col = walnut * L * ao;
     // Cool rim light (QD 2026-11-06 fix 9): moon/sky light through the window grazes the desk's back edge below the
     // opening, a thin cool-blue line on the varnish that fades into the room within ~0.05 of screen height, and
@@ -911,7 +938,18 @@ void main() {
     // WR-1552 item 4: a satin finish: a broad, gentle warm sheen on the table under and in front of the candle, strongest along
     // the long grain, with no hard mirror.
     col += FIRE * uFl.z * 0.11 * exp(-sx * sx * 0.10) * smoothstep(0.0, 0.07, below) * exp(-below / 0.30) * (0.80 + 0.30 * ring) * ao;
+    // WR-1872: the flame in the varnish: a soft vertical streak under the candle, narrow where it is near and wider and fainter the
+    // further it falls towards the viewer (the varnish is rough, not a mirror). It leans with the flame (tip offset), stretches
+    // with its length and flickers with its light; the growth lines and the pores break it up. The pillar and saucer cover its top.
+    {
+      float fw = 0.009 + 0.12 * max(below, 0.0);
+      float fx = (p.x - uCandle.x - 0.6 * uFl.x) / fw;
+      float fr = exp(-fx * fx) * smoothstep(0.010, 0.05, below) * exp(-below / (0.26 * uFl.y));
+      col += vec3(1.0, 0.70, 0.40) * uFl.z * 0.26 * fr * (0.60 + 0.40 * ring) * (0.88 + 0.12 * streaks) * (0.9 + 0.2 * pores) * (1.0 - 0.5 * lane) * ao;
+    }
     col *= 1.0 - 0.18 * exp(-max(uDesk - p.y, 0.0) / 0.016);   // contact shade at the wall (was 0.30 / 0.012)
+    // WR-1872: the desk's back edge is a 3 px lip that catches the light, and a dark crease where it meets the wall.
+    col *= (1.0 + 0.20 * (1.0 - smoothstep(0.0022, 0.0034, dd))) * (1.0 - 0.38 * (1.0 - smoothstep(0.0, 0.0010, dd)));
     // Front edge of the desk: a lit bevel, then the darker edge face.
     if (p.y < 0.03) col *= mix(0.95, 1.25, smoothstep(0.02, 0.03, p.y));
     col = mix(wallC, col, clamp((uDesk - p.y) / uPx + 0.5, 0.0, 1.0));
@@ -1310,7 +1348,7 @@ window.WA_STUDY = { candle, layout, stats: () => sim.stats(), instanced: null };
 
 run({
   canvas: document.getElementById('scene'),
-  layers: { sky: 2400, fall: 60, sway: 47 },
+  layers: {},   // the exterior's clocks are in exterior.js (several waves per layer), not one wrapped phase each
   init(ctx) {
     const gl = ctx.gl;
     const pBg = program(gl, FULLSCREEN_VS, BG_FS);
@@ -1375,6 +1413,12 @@ run({
       },
       frame(f) {
         sim.step(f.dt);
+        // WR-1874: the walls and the desk answer the flame. candle.at(t) is random access, so the flame's light is averaged
+        // over the last 0.3 s (its 10 Hz puff is gone, 0.3-3 Hz sway, drift and drafts stay) and read as a few percent of the
+        // room's soft light. Read before last = candle.at(f.t): at() hands back one shared object.
+        let rb = 0;
+        for (const lag of ROOM.TAPS) rb += candle.at(f.t - lag).bright;
+        const room = Math.min(ROOM.MAX, Math.max(ROOM.MIN, 1 + ROOM.GAIN * (rb / ROOM.TAPS.length - 1)));
         last = candle.at(f.t);
         const aspect = W / Hh, wa = winAspect(L);
         // (1) exterior
@@ -1382,9 +1426,11 @@ run({
         if (!debugOff.has('nobg')) {
           gl.useProgram(pBg.prog);
           gl.uniform1f(pBg.loc('uAspect'), wa);
-          gl.uniform1f(pBg.loc('uSky'), f.phase('sky'));
-          gl.uniform1f(pBg.loc('uFall'), f.phase('fall'));
-          gl.uniform1f(pBg.loc('uSway'), f.phase('sway'));
+          const ex = exteriorPhases(f.t);   // double time wrapped per wave (WR-1876: no exterior cycle within 10 h)
+          gl.uniform3f(pBg.loc('uSkyF'), ex.sky[0], ex.sky[1], ex.sky[2]);
+          gl.uniform4f(pBg.loc('uSwayF'), ex.sway[0], ex.sway[1], ex.sway[2], ex.sway[3]);
+          gl.uniform4f(pBg.loc('uFallF'), ex.fall[0], ex.fall[1], ex.fall[2], ex.fall[3]);
+          gl.uniform4f(pBg.loc('uFallK'), FALL_K[0], FALL_K[1], FALL_K[2], FALL_K[3]);
           tri.draw();
         }
         // (2) drop heights
@@ -1442,6 +1488,7 @@ run({
         gl.uniform1f(pComp.loc('uDesk'), L.desk);
         gl.uniform1f(pComp.loc('uShadowR'), L.deskShadowR);
         gl.uniform1f(pComp.loc('uGrain'), grain.next());
+        gl.uniform1f(pComp.loc('uRoom'), room);
         gl.uniform1f(pComp.loc('uPx'), 1 / Hh);
         gl.uniform4f(pComp.loc('uWin'), L.win.x0, L.win.sill, L.win.x1, L.win.top);
         gl.uniform4f(pComp.loc('uCandle'), L.candle.x, L.candle.base, L.candle.top, L.candle.r);
