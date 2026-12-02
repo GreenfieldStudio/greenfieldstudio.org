@@ -16,7 +16,11 @@ import { PAGE, TEX, ATLAS, layoutPoem, penAtTime } from './hand.js';
 
 const TWO32 = 4294967296;
 
-export const SCALE = 1 / 0.6;             // pane units per metre at the candle (the frame is 0.6 m tall there)
+// WR-1877 (owner Dec 2: "I don't want it to look like a dollhouse"; audit: the candle was 125 px wide beside a 92 px cup, 1.4x its
+// width): the candle stands behind the cup on the desk, so it must read smaller. The frame is 1.09 m tall at the candle now (0.6 m
+// before), so the 70 mm pillar, its dish and its flame come out 0.55x as large on screen (69 px wide at 1080p, 0.75x the cup). The
+// flame keeps the ratio the owner chose on Dec 2 (WR-1552 item 3: its width about 0.31 of the pillar's diameter, 2.7 x as tall).
+export const SCALE = 0.55 / 0.6;          // pane units per metre at the candle
 export const PX4K = 1 / 2160;             // one pixel of a 4K frame, in pane units
 // WR-1552 item 3 (owner Dec 2: the flame is too small): 60 x 22 mm for this 70 mm pillar (was 35 x 10): the visible width is
 // about 0.31 of the candle's diameter and the height 2.7 times the width. Flicker physics and light coupling unchanged.

@@ -267,6 +267,7 @@ export function createRain(opts = {}) {
 
   return {
     step, fill, stats, warm, warmBegin, warmSome,
+    beads() { const out = []; for (let j = 0; j < nb; j++) out.push({ x: bx[j], y: by[j], r: br[j], left: bLife[j] - (t - bBorn[j]) }); return out; },   // WR-1880 test hook (the study's pixel tests)
     setAspect(a) { if (a > 0 && Number.isFinite(a)) aspect = a; },
     get aspect() { return aspect; },
     get t() { return t; },
