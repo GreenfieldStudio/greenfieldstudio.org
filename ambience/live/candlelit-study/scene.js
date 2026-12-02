@@ -175,6 +175,7 @@ uniform vec4 uWin;            // window opening x0, sill, x1, top
 uniform vec4 uCandle;          // pillar centre x, base y, rim y, radius
 uniform vec4 uFlame;           // flame base y, height (len applied), half width, flame centre y
 uniform vec4 uFl;              // tip x offset (pane units), len, brightness, wax highlight x offset
+uniform vec2 uFl2;             // WR-1860: the flame body's sideways bow at mid height (pane units), its width factor about 1
 uniform vec4 uBooks;           // book stack x0, y0, x1, y1
 uniform vec4 uCup;             // cup centre x, base y, radius, height
 uniform vec4 uTent;            // open book face down: ridge x, desk y, half width, ridge height
@@ -245,17 +246,20 @@ vec3 motes(vec2 p, vec2 fc) {
 const vec3 FILL = vec3(1.0, 0.55, 0.24);
 const vec3 NIGHT = vec3(0.28, 0.225, 0.205);   // QD9-1: grey-ochre night cast (far-right wall read blue, B/R 1.14 vs 0.74 left)
 const float RELIEF = 0.0065;   // height units to wall slope
-const float PHOTO_RELIEF = 0.07;   // the photographic map's normal x, y to wall slope (WR-1552)
-const float PHOTO_TONE = 0.09;     // the map's tone detail to albedo, before the distance gain below
+// WR-1860 (owner Dec 2: "wall texture looks too rough"): at the live tier (render scale 0.6-0.85) the Dec 1 relief read as
+// coarse crumbs with dark pits. The map's relief, the trowel and the fine read's relief and tone are all lower, so the
+// wall reads as a calm, fine plaster; the photographic look (same map, same tiles) stays.
+const float PHOTO_RELIEF = 0.045;  // the photographic map's normal x, y to wall slope (WR-1552; 0.07 before WR-1860)
+const float PHOTO_TONE = 0.06;     // the map's tone detail to albedo, before the distance gain below (0.09 before WR-1860)
 const float PHOTO_MOTTLE = 0.07;   // the large read's tone to albedo: kept faint, at 0.48 its blotches read as damp or mould
-const float MAP_TROWEL = 0.70;     // with the map, the procedural trowel relief (plasterH) is softened to this share
+const float MAP_TROWEL = 0.50;     // (0.70 before WR-1860)with the map, the procedural trowel relief (plasterH) is softened to this share
 const float FINE_TILE = 0.30;      // the fine grain read's tile in frame heights: about 1.3 px per map texel, 2160 lines
 const float FINE_BIAS = 3.5;       // it keeps only what is finer than this many mip levels, so no blotches of its own
 const float FINE_GRAIN = 0.50;  // THE grain knob (owner Dec 2: "less grain"): the share of the fine read's strength, relief and tone together, kept on the far-right wall; 1.0 = the Dec 1 look, 0 = none
 const float FINE_SLANT = 0.50;  // the share of the fine read's lit relief (directional, reads as slanting strokes) kept on the far-right wall, on top of FINE_GRAIN; the tone grain has no direction
 const vec2 FINE_FADE = vec2(1.00, 1.40);   // wall x (frame heights) over which the grain changes from the Dec 1 level to FINE_GRAIN: the far-right wall has std to spare (tiles 9-18), the tiles by the candle and left of it sit at 6.5-8 against the gate of 6
-const float FINE_RELIEF = 0.65;    // its normal x, y to wall slope, lit by the candle (more read as combed streaks)
-const float FINE_TONE = 1.65;      // its tone detail to albedo
+const float FINE_RELIEF = 0.47;    // its normal x, y to wall slope, lit by the candle (more read as combed streaks; 0.65 before WR-1860)
+const float FINE_TONE = 1.30;      // its tone detail to albedo (1.65 before WR-1860; at 1.10 the dimmest wall tile measured std 6.05, gate 6)
 const float FINE_UPPER = 0.45;     // extra grain on the dim upper wall, where the candle barely reaches
 const float FINE_MAX = 1.20;       // the most any part of the wall gets
 const float FINE_LEFT = 0.65;      // the share left of the window, which stays calm
@@ -623,9 +627,17 @@ void main() {
       lit = min(lit, smoothstep(-0.004, 0.006 + 0.08 * s, boxSD(mix(q, F, s) - tc, vec2(th.x * (1.125 - f), th.y))));
     }
     // QD 2026-10-27 fix 3: the stack's shade reaches towards the viewer like the cup's (ring/far 0.902 -> under 0.9).
-    vec2 db = q - bc;
-    db.y *= db.y < 0.0 ? 0.55 : 1.0;
-    float ao = 1.0 - 0.58 * exp(-max(boxSD(db, bh), 0.0) / 0.045);
+    // WR-1860 (owner Dec 2: the books and the cup look off, as if they hover): the old halo was one dark rectangle round the
+    // whole stack, wider than the books, which the stack seemed to float over. The shade now follows the stack's own outline
+    // (three boxes: the green and the red spine and the top book), a soft halo that is largest at the foot and a tight dark line
+    // on every side, the candle's side too: where a book meets the desk the occlusion does not depend on the light's side.
+    float bwS = uBooks.z - uBooks.x;
+    float sdS = min(boxSD(p - vec2(0.5 * (uBooks.x + uBooks.z), uBooks.y + 0.19 * hb), vec2(0.5 * bwS, 0.19 * hb)),
+      min(boxSD(p - vec2(uBooks.x + 0.5 * (bwS - 0.015), uBooks.y + 0.52 * hb), vec2(0.5 * (bwS - 0.055), 0.14 * hb)),
+          boxSD(p - vec2(uBooks.x + 0.03 + 0.31 * bwS, uBooks.y + 0.76 * hb), vec2(0.31 * bwS, 0.10 * hb))));
+    sdS = sdS + 0.35 * max(p.y - (uBooks.y + 0.38 * hb), 0.0);                       // the stack's shade fades above the spine's foot
+    float ao = 1.0 - 0.42 * exp(-max(sdS, 0.0) / 0.030) * smoothstep(-0.003, 0.0, sdS);
+    ao *= 1.0 - 0.60 * exp(-max(sdS, 0.0) / 0.004) * smoothstep(-0.003, 0.0, sdS);
     ao *= 1.0 - 0.60 * exp(-max(length(vec2(p.x - uCandle.x, dz)) - uCandle.w * 2.0, 0.0) / 0.08);   // the saucer's foot (WR-1552: 2.0 radii)
     ao *= 1.0 - 0.45 * exp(-max(length(vec2(p.x - uCandle.x, dz)) - uCandle.w * 2.0, 0.0) / 0.012);  // and its tight contact line
     // Most of the light this far out is the wall's bounce, arriving from behind and above: each prop blocks it for the
@@ -731,7 +743,7 @@ void main() {
     vec3 L = AMB * 1.5 + FIRE * uFl.z * (0.05 / (dot(d, d) + 0.02) + 0.12) + 2.2 * sideFill(p);   // + the wall's bounce, as the desk, and the warm pool on this side
     // Where a book lies on the one below, the lower spine's top is in contact shade (QD 2026-10-25 fix 6); the top
     // book's shade fades as the air wedge under it opens.
-    float yTop = uBooks.y + 0.66 * hgt + max(p.x - uBooks.x - 0.03, 0.0) * 0.06993;
+    float yTop = uBooks.y + 0.66 * hgt + max(p.x - uBooks.x - 0.03, 0.0) * 0.02619;   // WR-1860: tan 1.5 degrees (was 4: the top book hovered on a wedge)
     if (v < 0.38) {
       col = bookSpine(p, (p.x - uBooks.x) / bw, v / 0.38, vec3(0.10, 0.20, 0.14), 0.75, 1.0, L);
       float over = smoothstep(uBooks.x + 0.016, uBooks.x + 0.024, p.x) * (1.0 - smoothstep(uBooks.z - 0.039, uBooks.z - 0.031, p.x));
@@ -742,10 +754,10 @@ void main() {
       col *= 1.0 - 0.45 * over * exp(-(yTop - p.y) / 0.0035) * exp(-(yTop - uBooks.y - 0.66 * hgt) / 0.006);
     } else {
       vec2 r = p - vec2(uBooks.x + 0.03, uBooks.y + 0.66 * hgt);
-      vec2 t = mat2(0.99756, -0.06976, 0.06976, 0.99756) * r;   // into the top book's frame, tilted up 4 degrees
+      vec2 t = mat2(0.99966, -0.02618, 0.02618, 0.99966) * r;   // into the top book's frame, tilted up 1.5 degrees
       float len = 0.62 * bw, th = 0.20 * hgt;
       if (t.x > 0.0 && t.x < len && t.y <= 0.0 && v >= 0.66)
-        col *= 0.25 + 0.35 * smoothstep(0.0, 0.5, t.x / len - 0.5);   // the wedge of air under it, in its shadow
+        col *= 0.18 + 0.30 * smoothstep(0.0, 0.5, t.x / len - 0.5);   // the narrow wedge under it, in deep shadow: it rests on the headband
       float cov = clamp(min(min(t.x, len - t.x), min(t.y, th - t.y)) / uPx + 0.5, 0.0, 1.0);   // tilted edges, antialiased
       if (cov > 0.0) col = mix(col, bookFore(p, t.x / len, t.y / th, vec3(0.42, 0.28, 0.14), 3.0, L), cov);
     }
@@ -796,8 +808,9 @@ void main() {
           } else if (dyp < zf + yF) {
             // the page block's front face: stacked leaves following the curve into the fold
             float zr = (dyp - tcb - yF) / max(zf - tcb, 1e-4);
-            float sig = fract(zr * 15.0 + 0.5 * noise(vec2(bs * 9.0, bside + 2.0)));
-            float leaf = 1.0 - 0.26 * smoothstep(0.35, 1.0, sig) - 0.10 * noise(vec2(bs * 60.0, zr * 40.0));
+            // WR-1860: the stacked leaf edges are softer (contour lines read as a hatch at the live tier)
+            float sig = fract(zr * 7.0 + 0.5 * noise(vec2(bs * 5.0, bside + 2.0)));
+            float leaf = 1.0 - 0.12 * smoothstep(0.35, 1.0, sig) - 0.04 * noise(vec2(bs * 30.0, zr * 20.0));
             vec3 edge = vec3(0.62, 0.53, 0.37) * leaf * (0.50 + 0.50 * smoothstep(0.0, 0.18, bs));   // darker as the leaves close on the fold
             edge *= 1.0 - 0.55 * exp(-(dyp - tcb - yF) / 0.0022);                                // the block's foot on the board
             edge *= 1.0 - 0.60 * exp(-pow(bs / 0.018, 2.0));                                       // the bound fold
@@ -812,16 +825,23 @@ void main() {
             if (dyp < yBack) {
               float e = 0.01;
               float dzds = (pageZ(bs + e, bside, v, pbk) - pageZ(max(bs - e, 0.0), bside, v, pbk)) / (e + min(bs, e));
-              float dzdx = dzds * bside / hwB * 1.6;
+              float dzdx = dzds * bside / hwB * 1.2;
               vec3 n = normalize(vec3(-dzdx, 1.0, 0.0));
-              float lam = max(dot(n, ldn), 0.0);
-              float row = fract(v * 24.0);
-              float lineM = smoothstep(0.30, 0.45, row) * (1.0 - smoothstep(0.55, 0.70, row));
-              float word = step(0.28, noise(vec2(bs * 26.0 + bside * 3.0, floor(v * 24.0) * 3.7)));
-              float margin = smoothstep(0.12, 0.17, bs) * smoothstep(0.88, 0.83, bs) * smoothstep(0.08, 0.14, v) * smoothstep(0.92, 0.86, v);
-              vec3 paper = vec3(0.78, 0.69, 0.52) * (0.93 + 0.10 * noise(p * 700.0)) * (1.0 - 0.15 * lineM * word * margin);
-              float gut = 1.0 - 0.60 * exp(-bs / 0.07);                         // the fold's own shade
-              gut *= 1.0 - 0.45 * exp(-pow(bs / 0.010, 2.0));                    // the crease
+              float lam = smoothstep(-0.30, 0.95, dot(n, ldn));   // WR-1860: a soft ramp, not a hard clamp: the clamp drew a vertical shade edge on the right page
+              // WR-1860 (owner Dec 2: the pages look hatched): 24 hard-edged text rows were 3 px apart at the live tier and
+              // beat into a hatch. Now 11 soft rows (about 7 px), faint, with soft word breaks, so the sheet's own shading
+              // carries the picture: a curved leaf, brightest where it turns to the flame, falling off into the fold and
+              // towards its outer edge and back.
+              float row = fract(v * 11.0);
+              float lineM = smoothstep(0.22, 0.50, row) * (1.0 - smoothstep(0.50, 0.78, row));
+              float word = smoothstep(0.25, 0.60, noise(vec2(bs * 14.0 + bside * 3.0, floor(v * 11.0) * 3.7)));
+              float margin = smoothstep(0.12, 0.20, bs) * smoothstep(0.88, 0.80, bs) * smoothstep(0.08, 0.16, v) * smoothstep(0.92, 0.84, v);
+              vec3 paper = vec3(0.78, 0.69, 0.52) * (0.95 + 0.06 * noise(p * 300.0)) * (1.0 - 0.07 * lineM * word * margin);
+              float gut = 1.0 - 0.60 * exp(-bs / 0.12);                         // the fold's own shade, a wide soft ramp
+              gut *= 0.86 + 0.14 * smoothstep(0.0, 0.45, bs);                    // the leaf rises from the fold to its crest
+              gut *= 1.0 - 0.20 * smoothstep(0.55, 1.0, bs);                     // and falls away to the outer edge
+              gut *= 1.0 - 0.14 * v;                                              // the far part of the sheet lies further from the flame
+              gut *= 1.0 - 0.40 * exp(-pow(bs / 0.010, 2.0));                    // the crease
               float rimB = exp(-(1.0 - inset - v) / 0.04);                        // the back edge, turned to the flame
               bcol = paper * gut * (AMB * 1.5 + FIRE * uFl.z * (nearB * (0.12 + 2.2 * lam) + 0.07))
                 + FIRE * uFl.z * 0.10 * rimB * lam * nearB * 6.0;
@@ -1027,9 +1047,11 @@ void main() {
   float s = (p.y - fb) / fh;
   if (s > -0.08 && s < 1.0) {
     float sc = clamp(s, 0.0, 1.0);
-    float hw = uFlame.z * 2.1 * sqrt(sc + 0.02) * pow(1.0 - sc, 1.1);
+    float hw = uFlame.z * 2.1 * uFl2.y * sqrt(sc + 0.02) * pow(1.0 - sc, 1.1);
     if (s < 0.0) hw = uFlame.z * 0.30 * sqrt(max(0.0, 1.0 - (s / 0.08) * (s / 0.08)));
-    float q = abs(p.x - uCandle.x - uFl.x * sc * sc) / max(hw, 1e-4);
+    // WR-1860: the lean (tip offset, rising as sc^2) plus a bow that is 0 at the base and the tip and largest mid-height, so
+    // the body bends instead of sliding as one rigid shape.
+    float q = abs(p.x - uCandle.x - uFl.x * sc * sc - uFl2.x * sin(3.14159 * sc)) / max(hw, 1e-4);
     float body = 1.0 - smoothstep(0.70, 1.0, q);
     if (body > 0.0) {
       vec3 outer = vec3(1.0, 0.52, 0.16) * 1.3;
@@ -1257,6 +1279,7 @@ run({
         const fh = L.flame.h * last.len, fw = 0.5 * L.flame.w / Math.sqrt(last.len);
         gl.uniform4f(pComp.loc('uFlame'), L.flame.base, fh, fw, L.flame.base + 0.4 * fh);
         gl.uniform4f(pComp.loc('uFl'), last.tipX * SCALE, last.len, last.bright, last.waxX * SCALE);
+        gl.uniform2f(pComp.loc('uFl2'), last.curl * SCALE, last.wide);
         gl.uniform4f(pComp.loc('uBooks'), L.books.x0, L.books.y0, L.books.x1, L.books.y1);
         gl.uniform4f(pComp.loc('uCup'), L.cup.x, L.cup.base, L.cup.r, L.cup.h);
         gl.uniform4f(pComp.loc('uTent'), L.tent.x, L.tent.y0, L.tent.hw, L.tent.h);

@@ -20,7 +20,13 @@ export const PX4K = 1 / 2160;             // one pixel of a 4K frame, in pane un
 // about 0.31 of the candle's diameter and the height 2.7 times the width. Flicker physics and light coupling unchanged.
 export const FLAME = { H: 0.060, W: 0.024 };   // still-air flame height and width, metres
 export const CANDLE = { R: 0.035, H: 0.10 };   // pillar radius and height, metres
-export const STILL = { PUFF_HZ: 10, PUFF_M: 0.0012, DRIFT_HZ: 0.25, DRIFT_M: 0.0015, LEN_PUFF: 0.020, LEN_DRIFT: 0.012 };   // WR-1552: scaled by 35/60 with the taller flame, so the tip's wobble in mm is as before
+// WR-1860 (owner Dec 2: "candle light animation is too stiff"): the still-air motion was a 10 Hz tremble plus a 0.25 Hz drift, so
+// the flame shook in place and its shape never changed. Now most of the same tip travel comes from smooth sway at 0.7-2.3 Hz
+// (SWAY), the length breathes (LEN_SWAY, WIDE) and the body bows sideways between base and tip (CURL), each a separate slow
+// value noise; the 10 Hz puff is only a small shiver on top. The tip's std stays inside the 1-4 px gate (tools/candle_test.mjs).
+export const STILL = { PUFF_HZ: 10, PUFF_M: 0.0005, DRIFT_HZ: 0.25, DRIFT_M: 0.0014, LEN_PUFF: 0.012, LEN_DRIFT: 0.012,   // WR-1552: scaled by 35/60 with the taller flame, so the tip's wobble in mm is as before
+  SWAY_HZ: 0.9, SWAY_M: 0.0012, SWAY2_HZ: 2.3, SWAY2_M: 0.0005, LEN_SWAY_HZ: 1.7, LEN_SWAY: 0.024,
+  CURL_HZ: 1.3, CURL_M: 0.0013, WIDE_HZ: 2.9, WIDE: 0.07 };
 export const DRAFT = { SLOT_S: 10, P: 1 / 9, MIN_S: 3, MAX_S: 8, MIN_HZ: 0.5, MAX_HZ: 2, MIN_M: 0.0035, MAX_M: 0.007,
   STRETCH: 0.14, DIM: 0.06 };
 
@@ -67,32 +73,43 @@ export function draftIn(key, s) {
 
 export function createCandle(seed = 'candlelit-study') {
   const K = seedKey(seed);
-  const out = { t: 0, tipX: 0, len: 1, bright: 1, draft: 0, waxX: 0 };
-  // An event lasts at most MAX_S < SLOT_S, so only the current and the previous slot can be active.
+  const out = { t: 0, tipX: 0, len: 1, bright: 1, draft: 0, waxX: 0, curl: 0, wide: 1 };
+  // An event lasts at most MAX_S < SLOT_S past its own slot's start plus SLOT_S, so only the current and the previous slot
+  // can be active. WR-1860: both are summed. Returning only the first one made the flame jump (up to 14 px of length in one
+  // frame at 4K) the moment the older of two overlapping drafts dropped out of the loop; each term is smooth and is 0 at
+  // both ends of its event, so their sum is continuous.
   function draftAt(t) {
     const s = Math.floor(t / DRAFT.SLOT_S);
+    let env = 0, x = 0;
     for (const k of [s, s - 1]) {
       const d = draftIn(K, k);
       if (!d) continue;
       const u = (t - d.t0) / d.dur;
       if (u <= 0 || u >= 1) continue;
-      const env = Math.sin(Math.PI * u) ** 2;           // smooth in and out
+      const e = Math.sin(Math.PI * u) ** 2;             // smooth in and out
       const lt = t - d.t0;                               // local time: small, so no precision loss at any play time
-      return { env, x: d.amp * env * Math.sin(2 * Math.PI * d.hz * lt + d.ph) };
+      env += e;
+      x += d.amp * e * Math.sin(2 * Math.PI * d.hz * lt + d.ph);
     }
-    return { env: 0, x: 0 };
+    return { env: Math.min(env, 1), x };
   }
   // State at time t (seconds, double). tipX in metres (+ = right); len and bright are multipliers around 1.
   function at(t) {
     if (!Number.isFinite(t) || t < 0) t = 0;
     const p = t * STILL.PUFF_HZ, d = t * STILL.DRIFT_HZ;
     const dr = draftAt(t);
-    const tipX = STILL.PUFF_M * vnoise(K, 1, p) + STILL.DRIFT_M * vnoise(K, 2, d) + dr.x;
-    const len = 1 + STILL.LEN_PUFF * vnoise(K, 3, p + 0.5) + STILL.LEN_DRIFT * vnoise(K, 4, d + 0.5)
+    const sw = t * STILL.SWAY_HZ, sw2 = t * STILL.SWAY2_HZ, ls = t * STILL.LEN_SWAY_HZ;
+    const tipX = STILL.PUFF_M * vnoise(K, 1, p) + STILL.DRIFT_M * vnoise(K, 2, d) + dr.x
+      + STILL.SWAY_M * vnoise(K, 7, sw) + STILL.SWAY2_M * vnoise(K, 8, sw2);
+    const lenSway = STILL.LEN_SWAY * vnoise(K, 9, ls);
+    const len = 1 + STILL.LEN_PUFF * vnoise(K, 3, p + 0.5) + STILL.LEN_DRIFT * vnoise(K, 4, d + 0.5) + lenSway
       + DRAFT.STRETCH * dr.env;                                // a draft pulls the flame long and thin
     // Light follows the flame's size; a draft makes it gutter (slightly dimmer while it leans).
-    const bright = 1 + 0.025 * vnoise(K, 5, p + 0.25) + 0.012 * vnoise(K, 6, d + 0.25) - DRAFT.DIM * dr.env;
+    const bright = 1 + 0.025 * vnoise(K, 5, p + 0.25) + 0.012 * vnoise(K, 6, d + 0.25) + 0.6 * lenSway - DRAFT.DIM * dr.env;
     out.t = t; out.tipX = tipX; out.len = len; out.bright = bright; out.draft = dr.env;
+    // The body bows sideways between base and tip (metres at mid height), and its width breathes about 1.
+    out.curl = STILL.CURL_M * vnoise(K, 10, t * STILL.CURL_HZ) + 0.25 * dr.x;
+    out.wide = 1 + STILL.WIDE * vnoise(K, 11, t * STILL.WIDE_HZ);
     // The molten pool is a horizontal mirror under the flame: the flame's highlight in it sits under the flame's middle.
     out.waxX = 0.5 * tipX;
     return out;
@@ -180,7 +197,10 @@ export function studyRain(winH, px) {
   // WR-1552 (owner Dec 2: "the rain drops are too big"): landing radii 1.1-6.9 px drawn as u^3 (mean 2.8, median 1.9, was
   // 2-9 as u^2, mean 4.3, median 3.2), so most beads are tiny (never below rain-window's 1.1 px floor: smaller specks read as
   // stars), a few are medium and only the rare large ones release and run (tools/study_trails_test.mjs: 10+ trailed heads in >= 90 %).
-  return { px: px / winH, rate: 2.0 * 150 * winH * winH, dropR: [1.1, 5.8], dropPow: 3 };
+  // WR-1860 (owner Dec 2: "raindrops flowing down the window are too thick"): a trail is 0.20 of its drop's radius wide (was
+  // 0.34: 3-4 px wide at the live tier, now 2 px or less). The number of trails is not cut: a larger release size (crit 4.9
+  // instead of 4.6) already drops tools/study_trails_test.mjs to 74.8 % of samples with 10+ trailed heads (gate 90 %, L-0028).
+  return { px: px / winH, rate: 2.0 * 150 * winH * winH, dropR: [1.1, 5.8], dropPow: 3, trailW: 0.20 };
 }
 
 // Radius (pane units, measured on the desk) of the pillar's shadow around its base, from the flame centre at len = 1.

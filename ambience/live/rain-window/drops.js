@@ -27,6 +27,7 @@ export function createRain(opts = {}) {
   const rate = opts.rate ?? 150; // landing drops per second per unit of pane area
   const [rMin, rSpread] = opts.dropR ?? [1.1, 4.4]; // landing radius (view px): rMin + rSpread * u^2
   const dropPow = opts.dropPow ?? 2;  // exponent of the size draw: higher = more tiny drops, fewer large (the study uses 3)
+  const trailW = opts.trailW ?? 0.34; // a trail's half width as a share of the sliding drop's radius (WR-1860: the study draws thinner)
   let aspect = opts.aspect ?? 16 / 9;
   let t = opts.t0 ?? 0;
   let uid = 1;
@@ -88,7 +89,7 @@ export function createRain(opts = {}) {
     if (len < 0.5 * PX) return;
     const k = gHead;
     gx0[k] = sLx[i]; gy0[k] = sLy[i]; gx1[k] = sx[i]; gy1[k] = sy[i];
-    gw[k] = 0.34 * sr[i]; gBorn[k] = t; gLife[k] = 3 + 6 * rnd(); gS0[k] = sSegPath[i] / PX; gSeed[k] = sSeed[i];
+    gw[k] = trailW * sr[i]; gBorn[k] = t; gLife[k] = 3 + 6 * rnd(); gS0[k] = sSegPath[i] / PX; gSeed[k] = sSeed[i];
     gOwner[k] = sId[i];
     gHead = (gHead + 1) % L.segments; if (gCount < L.segments) gCount++;
     sLx[i] = sx[i]; sLy[i] = sy[i]; sSegPath[i] = sPath[i];

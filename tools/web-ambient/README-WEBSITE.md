@@ -67,7 +67,9 @@ Package `web-ambient-2026-12-02` (scenes candlelit-study and rain-window), built
 - NOT taken from the package: `shared/*` and the rest of `rain-window/`. That package was built from a tree that lacks the WR-1272 fixes
   of the 2026-11-26 take-in above (Sound on after Pause all, Resume, mono fold, trail beads), so copying them would have reverted the
   live rain scene. The study runs on the files already here, plus one change to `rain-window/drops.js`: the study's `dropPow` option
-  (size-draw exponent, default 2 = the old behaviour, so the rain scene is unchanged; 2 lines, from the package's drops.js).
+  (size-draw exponent, default 2 = the old behaviour, so the rain scene is unchanged; 2 lines, from the package's drops.js) and, from
+  WR-1860 (web-ambient PR 2), the `trailW` option (a trail's half width as a share of its drop's radius, default 0.34 = the old
+  behaviour; the study passes 0.20). `candle.js` and `scene.js` are the web-ambient PR 2 files after WR-1860.
 - `tools/audit.mjs` lists the study page; `tools/check-film-links.mjs` checks it is noindex and not in the sitemap. The study has no film
   (`film: null`), so no film page gets a "Try it live" link.
 
