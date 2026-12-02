@@ -117,6 +117,59 @@ export function createCandle(seed = 'candlelit-study') {
   return { at, key: K };
 }
 
+// WR-1866 (owner Dec 2: "the steam of the cup can be more defined"): three thin strands of steam rise from the tea. The old
+// steam was two sine wisps that repeated every 60 s (phase / 60) and read as one soft smear. Now each strand's sideways
+// position and its density are NOT a function of a phase: the air carries what the tea released, so the offset at height h
+// and time t is the value noise of the strand's own channel at the delayed time t - h * RISE_S (a puff leaves the tea, then
+// climbs at the plume's speed). The shader gets 8 offsets and 4 densities per strand, already sampled; no time reaches it, so
+// nothing wraps and nothing repeats in any play time (value noise over the 53-bit index, T0 keeps the delayed time positive).
+// x: sideways offset in pane units at heights j / (N - 1) of the plume; d: density 0..1 at heights j / 3.
+export const STEAM = { STRANDS: 3, N: 8, RISE_S: 9, X_HZ: [0.32, 0.23, 0.27], AMP: 0.024, LEAN: 0.016, LEAN_HZ: 0.12,
+  D_HZ: [0.21, 0.17, 0.25], T0: 1000, H: 0.19 };   // H: the plume's height on screen, pane units
+export function steamAt(key, t) {
+  if (!Number.isFinite(t) || t < 0) t = 0;
+  const x = [], d = [];
+  for (let s = 0; s < STEAM.STRANDS; s++) {
+    for (let j = 0; j < STEAM.N; j++) {
+      const te = STEAM.T0 + t - (j / (STEAM.N - 1)) * STEAM.RISE_S;
+      // each strand's own sway, plus the room's slow air current that carries all three the same way (channel 80)
+      x.push(STEAM.AMP * vnoise(key, 60 + s, te * STEAM.X_HZ[s]) + STEAM.LEAN * vnoise(key, 80, te * STEAM.LEAN_HZ));
+    }
+    for (let j = 0; j < 4; j++) {
+      const te = STEAM.T0 + t - (j / 3) * STEAM.RISE_S;
+      d.push(0.5 + 0.5 * vnoise(key, 70 + s, te * STEAM.D_HZ[s]));
+    }
+  }
+  return { x, d };
+}
+
+// WR-1867 (owner Dec 2: "from my perspective we are looking downwards forward from the camera, but the window looks too flat,
+// not really sitting inside the wall"): the glass and its frame lie S (a share of the distance to the camera's vanishing point)
+// behind the wall plane. A point g in the glass plane is drawn at vp + (g - vp) * (1 - S), vp = (aspect / 2, VPY): the point
+// the camera's forward direction runs into (the horizon of a camera pitched down lies above the frame, VPY > 1). So the glass
+// opening is drawn shifted towards vp relative to the wall's opening: the sill's top surface shows below the glass (the
+// camera is above it), the jamb on the side the camera is NOT on shows (the window is left of the view centre, so its left
+// jamb), and the lintel and the right jamb hide the glass behind them. LP: how far the stone sill projects in front of the
+// wall (the same share, towards the camera), SILL_T its front face's height, HORN how far it extends past the opening.
+export const REVEAL = { S: 0.07, VPY: 1.1, LP: 0.05, SILL_T: 0.016, HORN: 0.02, DEPTH: 0.12 };
+// Where the glass-plane point (x, y) is drawn, and its inverse (scene.js glassP is the inverse).
+export function glassDrawn(x, y, aspect) {
+  const vx = 0.5 * aspect, vy = REVEAL.VPY;
+  return [vx + (x - vx) * (1 - REVEAL.S), vy + (y - vy) * (1 - REVEAL.S)];
+}
+export function glassOf(x, y, aspect) {
+  const vx = 0.5 * aspect, vy = REVEAL.VPY;
+  return [vx + (x - vx) / (1 - REVEAL.S), vy + (y - vy) / (1 - REVEAL.S)];
+}
+// The visible reveal around a window win (layout().win) on a canvas of this aspect, in pane units: the sill surface's height
+// above the glass, and the left and right jamb widths (0 when the jamb faces away from the camera) at mid height.
+export function revealSizes(win, aspect) {
+  const bottom = glassDrawn(win.cx, win.sill, aspect)[1] - win.sill;
+  const left = glassDrawn(win.x0, 0.5 * (win.sill + win.spring), aspect)[0] - win.x0;
+  const right = win.x1 - glassDrawn(win.x1, 0.5 * (win.sill + win.spring), aspect)[0];
+  return { bottom: Math.max(bottom, 0), left: Math.max(left, 0), right: Math.max(right, 0) };
+}
+
 // Dust motes (QD 2026-10-27 fix 7): three layers of specks in the air between the camera and the wall, seen only where
 // the candle lights them. No time reaches the shader: each layer gets a common wander (bounded, +-MOTES.WANDER cells)
 // and two small eddy vectors (+-MOTES.EDDY cells) that every mote mixes with its own hashed weights, so the specks drift
@@ -135,6 +188,51 @@ export function motesAt(key, t) {
     });
   }
   return out;
+}
+
+// WR-1865 (owner Dec 2: "the 3 books look sideways ... 2D, like inside a bookshelf"): the stack is three boxes lying on the
+// desk, seen the way the open book is: the camera a little above the desk, looking forward and down, so a point's screen y is
+// its height z plus its depth d divided by BOOK_DEPTH_K (the desk's own foreshortening, scene.js dz = 3 * y). Each box is a
+// rotated rectangle on the desk (x across, d away from the viewer, centre cx, cd, half sizes hx, hd, yaw in degrees, positive
+// = the right end further away) from height zb to zt, in pane units from the stack's left edge (layout().books.x0) and its
+// front edge on the desk (books.y0). Each upper book lies inside the footprint of the one below, so nothing overhangs and no
+// book floats (tools/study_books_test.mjs). spine: which end of the book carries the spine ('front' = the long edge towards
+// the viewer, 'left' = the short end on the left); the other faces show the page block between the boards.
+export const BOOK_DEPTH_K = 3;
+export const BOOKS = [
+  { name: 'green', cx: 0.121, cd: 0.088, hx: 0.113, hd: 0.082, yaw: 3.5, zb: 0.0, zt: 0.030, spine: 'front' },
+  { name: 'red', cx: 0.123, cd: 0.088, hx: 0.092, hd: 0.064, yaw: -8.0, zb: 0.030, zt: 0.052, spine: 'front' },
+  { name: 'tan', cx: 0.118, cd: 0.088, hx: 0.072, hd: 0.040, yaw: 13.0, zb: 0.052, zt: 0.079, spine: 'left' },
+];
+// The ray through screen point (x, y) of the camera hits the stack where? x, y in pane units relative to the stack's left
+// edge and front-on-desk line (y = height z + d / BOOK_DEPTH_K). Returns the nearest hit { book, face: 'top' | 'front' |
+// 'left' | 'right', d, z } or null. This is the same test the shader runs per pixel (scene.js bookHit), kept here so the tests
+// read the same geometry; a hit on a side face is the first footprint edge the ray meets, on the top the first point below zt.
+export function stackHit(x, y) {
+  let best = null;
+  BOOKS.forEach((b, k) => {
+    const a = b.yaw * Math.PI / 180, c = Math.cos(a), s = Math.sin(a), xr = x - b.cx;
+    let lo = -Infinity, hi = Infinity, loFace = 'front';
+    // |c*xr + s*dd| <= hx
+    if (Math.abs(s) < 1e-6) { if (Math.abs(c * xr) > b.hx) return; }
+    else {
+      const l1 = (-b.hx - c * xr) / s, h1 = (b.hx - c * xr) / s;
+      const l = Math.min(l1, h1), h = Math.max(l1, h1);
+      if (l > lo) { lo = l; loFace = s > 0 ? 'left' : 'right'; }
+      hi = Math.min(hi, h);
+    }
+    // |-s*xr + c*dd| <= hd
+    const l2 = (s * xr - b.hd) / c, h2 = (s * xr + b.hd) / c;
+    if (l2 > lo) { lo = l2; loFace = 'front'; }
+    hi = Math.min(hi, h2);
+    if (!(lo < hi)) return;
+    const dIn = b.cd + lo, dOut = b.cd + hi;
+    const dTop = BOOK_DEPTH_K * (y - b.zt), dBot = BOOK_DEPTH_K * (y - b.zb);
+    const dHit = Math.max(dIn, dTop);
+    if (dHit > Math.min(dOut, dBot)) return;
+    if (!best || dHit < best.d) best = { book: k, face: dHit === dIn && dIn >= dTop ? loFace : 'top', d: dHit, z: y - dHit / BOOK_DEPTH_K };
+  });
+  return best;
 }
 
 // Room layout for a canvas of the given aspect, pane units (x in [0, aspect], y up in [0, 1]).
@@ -160,7 +258,9 @@ export function layout(aspect) {
     flame: { base: base + ch + 0.004, h: FLAME.H * SCALE, w: FLAME.W * SCALE },
     // Books outside the pillar's own shadow on the desk (deskShadowR), so they catch the light.
     deskShadowR: 0,
-    books: { x0: candleX + 0.50, x1: candleX + 0.74, y0: 0.10, y1: 0.18 },   // off the right edge on phones
+    // WR-1865: y1 is the top of the highest back corner (BOOKS: 0.079 high plus the depth 0.169 / 3, and a little), no longer
+    // the 0.08 of three flat spines; x0..x1 and the front line y0 are as before.
+    books: { x0: candleX + 0.50, x1: candleX + 0.74, y0: 0.10, y1: 0.240 },   // off the right edge on phones
     // In-use things (QD 2026-10-25 fix 1): a glazed cup of tea beside the books, its old ring on the desk in front, and a
     // book left open face down to the candle's left (a tent: ridge x, desk y, half width, ridge height, depth seen on
     // screen). Both stand nearer the viewer than the candle and beyond the warm pool's crest (a prop on the crest has a

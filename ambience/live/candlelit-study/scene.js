@@ -11,7 +11,7 @@ import { program, fullscreenTriangle, FULLSCREEN_VS, renderTarget, glCount } fro
 import { rng } from '../shared/prng.js';
 import { startOffset } from '../shared/clock.js';
 import { createRain, FLOATS_PER_INSTANCE, PX } from '../rain-window/drops.js';
-import { createCandle, layout, studyRain, SCALE, MOTES, motesAt } from './candle.js';
+import { createCandle, layout, studyRain, SCALE, MOTES, motesAt, BOOKS, BOOK_DEPTH_K, STEAM, steamAt, REVEAL } from './candle.js';
 import { PLASTER_URL, PLASTER_UNIT, plasterSupported, withPlaster, loadPlaster } from './plaster.js';
 import { mountSound } from '../shared/audio.js';
 import { mountControls } from '../shared/controls.js';
@@ -165,6 +165,17 @@ void main() {
   gl_FragColor = vec4(h, wet, head, 1.0);
 }`;
 
+// WR-1865: the book stack's boxes (candle.js BOOKS) as GLSL constants, so the picture and the tests read the same numbers.
+const gf = (x) => { const s = String(Number(x.toFixed(6))); return /[.e]/.test(s) ? s : s + '.0'; };
+const BK_GLSL = BOOKS.map((b, k) => {
+  const a = b.yaw * Math.PI / 180;
+  return `  if (k == ${k}) return Bk(vec2(${gf(b.cx)}, ${gf(b.cd)}), vec2(${gf(b.hx)}, ${gf(b.hd)}), vec2(${gf(Math.cos(a))}, ${gf(Math.sin(a))}), ${gf(b.zb)}, ${gf(b.zt)}, ${b.spine === 'left' ? '3.0' : '0.0'});`;
+}).join('\n');
+// The stack's depth on the desk (the lowest book's far edge) and its height, for the desk's shadow and shade.
+const BK_DEP = Math.max(...BOOKS.map((b) => b.cd + b.hd * Math.cos(b.yaw * Math.PI / 180) + b.hx * Math.abs(Math.sin(b.yaw * Math.PI / 180))));
+const BK_TOP = Math.max(...BOOKS.map((b) => b.zt));
+const STEAM_H = STEAM.H;
+
 // (3) Composite. p in pane units: x in [0, uAspect], y up in [0, 1].
 const COMP_FS = HIGHP + `varying vec2 vUv;
 uniform sampler2D uBg, uH;
@@ -180,7 +191,8 @@ uniform vec4 uBooks;           // book stack x0, y0, x1, y1
 uniform vec4 uCup;             // cup centre x, base y, radius, height
 uniform vec4 uTent;            // open book face down: ridge x, desk y, half width, ridge height
 uniform float uTentD;          // its depth as seen on screen
-uniform float uSteam;          // the steam's phase, 0..1 over 60 s
+uniform vec4 uStX[6];          // WR-1866: the steam strands' sideways offsets at 8 heights each (two vec4 a strand), pane units (candle.js steamAt)
+uniform vec4 uStD[3];          // and their densities at 4 heights each
 uniform sampler2D uCupC, uCupN;   // baked props (tools/bake_props.py): colour+alpha, camera-space normal
 uniform float uSprites;        // 1 once the four sprites have loaded; the drawn cup stands in until then (the open book is drawn)
 uniform vec4 uCupS, uPillarS;    // sprite centre x, y, box width (pane units), unused
@@ -201,6 +213,17 @@ vec3 blurBg(vec2 uv, float r) {
   return s;
 }
 float H(vec2 uv) { return texture2D(uH, uv).r; }
+// WR-1866: a value taken along 8 (or 4) samples packed in vec4s, g in [0, 7] ([0, 3]): a smooth blend between neighbours.
+float hat4(vec4 v, float g) {
+  float fi = floor(g), f = g - fi;
+  g = fi + f * f * (3.0 - 2.0 * f);
+  return dot(v, max(1.0 - abs(vec4(0.0, 1.0, 2.0, 3.0) - g), 0.0));
+}
+float hat8(vec4 a, vec4 b, float g) {
+  float fi = floor(g), f = g - fi;
+  g = fi + f * f * (3.0 - 2.0 * f);
+  return dot(a, max(1.0 - abs(vec4(0.0, 1.0, 2.0, 3.0) - g), 0.0)) + dot(b, max(1.0 - abs(vec4(4.0, 5.0, 6.0, 7.0) - g), 0.0));
+}
 // Signed distance to the arched opening (negative inside): a rectangle from the sill to the spring line, a half circle above.
 float archSD(vec2 p) {
   float cx = 0.5 * (uWin.x + uWin.z), r = 0.5 * (uWin.z - uWin.x);
@@ -435,6 +458,145 @@ float pageZ(float s, float side, float v, float pb) {
   float rip = 0.012 * sin(v * 7.0 + s * 4.0) * smoothstep(0.1, 0.5, s);
   return pb * (g + curl + rip);
 }
+// WR-1865 (owner Dec 2: the three books "look sideways ... 2D, like inside a bookshelf"): the stack is three boxes lying on the desk
+// (candle.js BOOKS), seen from a camera a little above it like the open book: screen y = height z + depth d / ${BOOK_DEPTH_K}. Each
+// pixel's ray runs in the plane x = const (z falls by 1 for every ${BOOK_DEPTH_K} of depth), meets each box's footprint (a rotated
+// rectangle) and its top plane, and the nearest hit wins: the top cover, the long front edge or an end, each with its own
+// shading and a contact shade where one book lies on the next. candle.js stackHit is the same test in JS (tools/study_books_test.mjs).
+struct Bk { vec2 c; vec2 h; vec2 cs; float zb; float zt; float spine; };   // centre, half sizes, (cos, sin) of the yaw, z range, spine end (0 front, 3 left)
+Bk bkGet(int k) {
+${BK_GLSL}
+  return Bk(vec2(0.0), vec2(0.1), vec2(1.0, 0.1), 0.0, 0.01, 0.0);
+}
+// The ray of stack-frame screen point (x, y) against book b: depth of the first hit (1000 when none), face 1 top, 2 front long
+// edge, 3 right end, 4 left end, and the hit in the book's own axes (q, from its centre).
+float bkHit(Bk b, float x, float y, out float face, out vec2 q) {
+  float xr = x - b.c.x, c = b.cs.x, s = b.cs.y;
+  float lo = -1000.0, hi = 1000.0;
+  face = 2.0; q = vec2(0.0);
+  float l1 = (-b.h.x - c * xr) / s, h1 = (b.h.x - c * xr) / s;
+  float l = min(l1, h1);
+  if (l > lo) { lo = l; face = s > 0.0 ? 4.0 : 3.0; }
+  hi = min(hi, max(l1, h1));
+  float l2 = (s * xr - b.h.y) / c, h2 = (s * xr + b.h.y) / c;
+  if (l2 > lo) { lo = l2; face = 2.0; }
+  hi = min(hi, h2);
+  float dIn = b.c.y + lo, dOut = b.c.y + hi;
+  float dTop = ${BOOK_DEPTH_K}.0 * (y - b.zt), dBot = ${BOOK_DEPTH_K}.0 * (y - b.zb);
+  float dh = max(dIn, dTop);
+  if (!(lo < hi) || dh > min(dOut, dBot)) return 1000.0;
+  if (dTop > dIn) face = 1.0;
+  float dd = dh - b.c.y;
+  q = vec2(c * xr + s * dd, -s * xr + c * dd);
+  return dh;
+}
+float bkSD(Bk b, vec2 xd) {   // distance on the desk (x, depth) to the book's footprint, negative inside
+  vec2 r = xd - b.c;
+  return boxSD(vec2(b.cs.x * r.x + b.cs.y * r.y, -b.cs.y * r.x + b.cs.x * r.y), b.h);
+}
+float bkFoot(vec2 xd) {       // the whole stack's footprint
+  return min(bkSD(bkGet(0), xd), min(bkSD(bkGet(1), xd), bkSD(bkGet(2), xd)));
+}
+// The cover of a book seen from above: its cloth or leather, a rubbed lit edge, a tooled gilt border, the hinge groove beside the
+// rounded spine and, on the top book, a lettered label. q: the book's own axes from its centre, h: its half sizes, es: distance
+// from the spine edge.
+vec3 bkCover(vec2 p, vec2 q, vec2 h, float es, vec3 cloth, float rough, float seed, float label) {
+  float grain = noise(p * (240.0 + 160.0 * rough) + seed * 13.0);
+  vec3 c = cloth * (0.88 + 0.24 * hash2(vec2(seed, 1.7))) * (0.90 + 0.20 * grain);
+  float e = min(h.x - abs(q.x), h.y - abs(q.y));
+  c *= 1.0 + 0.30 * exp(-e / 0.003);                                          // the rubbed edge catches the light
+  float gil = max(step(abs(e - 0.0125), 0.0007), step(abs(e - 0.0158), 0.0003));
+  c = mix(c, vec3(0.55, 0.40, 0.16), 0.75 * gil * (1.0 - 0.6 * rough * noise(p * 900.0 + seed)));
+  c *= 1.0 - 0.40 * exp(-pow((es - 0.022) / 0.0032, 2.0));                    // the hinge groove
+  c *= 0.78 + 0.22 * smoothstep(0.0, 0.020, es);                              // the rounded spine turns away
+  if (label > 0.5) {
+    vec2 lq = (q - vec2(0.012, 0.0)) / vec2(0.044, 0.021);
+    float lin = 1.0 - smoothstep(0.92, 1.0, max(abs(lq.x), abs(lq.y)));
+    float lr = max(abs(lq.x), abs(lq.y));
+    vec3 lab = vec3(0.50, 0.40, 0.24) * (0.92 + 0.12 * noise(p * 700.0));
+    lab = mix(lab, vec3(0.20, 0.13, 0.08), 0.55 * step(0.0, 0.5 - abs(fract(lq.y * 2.2 + 0.5) - 0.5) * 2.0) * step(abs(lq.x), 0.62) * step(abs(lq.y), 0.56));   // two printed lines
+    lab = mix(lab, vec3(0.55, 0.40, 0.16), step(abs(lr - 0.90), 0.05));       // the label's gilt rule
+    c = mix(c, lab, lin);
+  }
+  return c;
+}
+// One pixel of the stack: rgb and coverage 0 or 1.
+vec4 bkShade(vec2 p) {
+  float x = p.x - uBooks.x, y = p.y - uBooks.y;
+  float bd = 1000.0, bface = 0.0;
+  vec2 bq = vec2(0.0);
+  int bk = 0;
+  for (int k = 0; k < 3; k++) {
+    float f; vec2 q;
+    float d = bkHit(bkGet(k), x, y, f, q);
+    if (d < bd) { bd = d; bface = f; bq = q; bk = k; }
+  }
+  if (bd > 100.0) return vec4(0.0);
+  Bk b = bkGet(bk);
+  float fk = float(bk);
+  float hz = bface < 1.5 ? b.zt : y - bd / ${BOOK_DEPTH_K}.0;                // height of the hit
+  float v = clamp((hz - b.zb) / (b.zt - b.zb), 0.0, 1.0);
+  vec3 leather = bk == 0 ? vec3(0.10, 0.20, 0.14) : (bk == 1 ? vec3(0.30, 0.09, 0.07) : vec3(0.42, 0.28, 0.14));
+  float rough = bk == 0 ? 0.75 : (bk == 1 ? 0.30 : 0.55);
+  // The flame stands behind and to the left: the light's direction at the hit, the face's normal (x, height, depth).
+  float dC = bd + ${BOOK_DEPTH_K}.0 * (uBooks.y - uCandle.y);
+  vec3 Lv = vec3(uCandle.x + 0.5 * uFl.x - p.x, uFlame.w - uCandle.y - hz, -dC);
+  float nearB = 0.05 / (dot(Lv, Lv) + 0.02);
+  vec3 n3 = bface < 1.5 ? vec3(0.0, 1.0, 0.0) : (bface < 2.5 ? vec3(b.cs.y, 0.0, -b.cs.x) : (bface < 3.5 ? vec3(b.cs.x, 0.0, b.cs.y) : vec3(-b.cs.x, 0.0, -b.cs.y)));
+  float lam = max(dot(n3, normalize(Lv)), 0.0);
+  vec3 L = AMB * 1.5 + FIRE * uFl.z * (0.16 + nearB * (0.20 + 2.4 * lam)) + 2.2 * sideFill(p);
+  vec3 col;
+  if (bface < 1.5) {
+    float es = b.spine > 2.5 ? bq.x + b.h.x : bq.y + b.h.y;
+    col = bkCover(p, bq, b.h, es, leather, rough, fk + 1.0, bk == 2 ? 1.0 : 0.0) * L * 1.30;
+    // The book above lies on this cover: a tight contact shade and a soft halo round its foot.
+    if (bk < 2) {
+      Bk up = bkGet(bk + 1);
+      float su = bkSD(up, vec2(x, bd));
+      col *= 1.0 - 0.62 * exp(-max(su, 0.0) / 0.0045) - 0.20 * exp(-max(su, 0.0) / 0.020);
+    }
+  } else {
+    bool spineFace = (bface < 2.5 && b.spine < 0.5) || (bface > 3.5 && b.spine > 2.5);
+    float u = bface < 2.5 ? (bq.x + b.h.x) / (2.0 * b.h.x) : (bq.y + b.h.y) / (2.0 * b.h.y);
+    if (bface > 3.5 && b.spine > 2.5) u = 1.0 - u;
+    col = spineFace ? bookSpine(p, u, v, leather, rough, fk + 1.0, L) : bookFore(p, u, v, leather * 1.5 + vec3(0.12, 0.08, 0.04), fk + 1.0, L);
+    col *= 0.55 + 0.45 * smoothstep(0.0, bk == 0 ? 0.40 : 0.18, v);               // the foot, shaded by what it lies on
+  }
+  return vec4(col, 1.0);
+}
+// WR-1867 (owner Dec 2: the window looks "too flat, not really sitting inside the wall"): the glass and its frame lie behind the
+// wall plane (candle.js REVEAL). A glass-plane point g is drawn at vp + (g - vp) * (1 - RV_S), vp the camera's vanishing point
+// (the view's centre across, above the frame because the camera looks down); glassP is the inverse.
+const float RV_S = ${gf(REVEAL.S)};
+const float RV_VPY = ${gf(REVEAL.VPY)};
+vec2 glassP(vec2 p) { vec2 vp = vec2(0.5 * uAspect, RV_VPY); return vp + (p - vp) / (1.0 - RV_S); }
+// What the pixel p shows inside the wall's opening but outside the glass-plane opening: the reveal, the tunnel's own surface
+// (the sill's top, the left jamb, the arch). The ray through p meets the opening's edge at some depth lam (found by bisection:
+// the edge is archSD = 0 of the point vp + (p - vp) / (1 - lam)); its normal is the edge's inward direction, lit from the flame
+// by the Lambert term, darker the deeper it lies, with the sky's cool light near the glass.
+vec3 revealCol(vec2 p, vec3 plaster) {
+  vec2 vp = vec2(0.5 * uAspect, RV_VPY);
+  float lo = 0.0, hi = RV_S;
+  for (int i = 0; i < 6; i++) {
+    float m = 0.5 * (lo + hi);
+    if (archSD(vp + (p - vp) / (1.0 - m)) > 0.0) hi = m; else lo = m;
+  }
+  float lam = 0.5 * (lo + hi);
+  vec2 g = vp + (p - vp) / (1.0 - lam);
+  float t = lam / RV_S;
+  vec2 e = vec2(0.002, 0.0);
+  vec2 n2 = -normalize(vec2(archSD(g + e.xy) - archSD(g - e.xy), archSD(g + e.yx) - archSD(g - e.yx)) + vec2(1e-6));
+  float zS = g.y - uDesk;
+  vec3 Lv = vec3(uCandle.x + 0.5 * uFl.x - g.x, uFlame.w - uCandle.y - zS, (uDesk - uCandle.y) * ${BOOK_DEPTH_K}.0 + t * ${gf(REVEAL.DEPTH)});   // the flame stands that far in front of the wall
+  float r2 = dot(Lv, Lv);
+  float lm = max(dot(vec3(n2, 0.0), normalize(Lv)), 0.0);
+  float stone = smoothstep(0.55, 0.9, n2.y);                         // the bottom of the tunnel is the sill's stone
+  vec3 alb = mix(plaster, vec3(0.50, 0.47, 0.43) * (0.85 + 0.2 * fbm(p * 30.0)), stone);
+  vec3 li = NIGHT * 0.50 + FIRE * uFl.z * (0.010 + 0.055 * (0.15 + 2.6 * lm) / (r2 + 0.04));
+  vec3 c = alb * li * (1.0 - 0.50 * smoothstep(0.0, 1.0, t));
+  c += vec3(0.016, 0.026, 0.044) * smoothstep(0.2, 1.0, t);          // the night sky's light off the glass
+  return c;
+}
 void main() {
   vec2 p = vec2(vUv.x * uAspect, vUv.y);
   vec2 fc = flameC();
@@ -520,25 +682,48 @@ void main() {
   float cx = 0.5 * (uWin.x + uWin.z);
   // Cool spill from the window on the wall around it.
   col += vec3(0.020, 0.028, 0.045) * exp(-max(sd, 0.0) / 0.06) * step(0.0, sd);
-  // Deep reveal (plaster jamb) around the opening: in shade, faces the candle on the right side.
-  // Curved edges get one pixel of coverage (uPx, QD 2026-10-23 fix 5: the arch showed 1 px stair-steps at scale 1.0).
-  float rev = 0.032;
-  if (sd > -uPx && sd < rev + uPx && p.y > uWin.y) {
-    float face = 0.55 + 0.25 * smoothstep(cx - 0.05, cx + 0.2, p.x);
-    vec3 jamb = plaster * wallLight(p) * face * (0.85 + 0.15 * clamp(sd / rev, 0.0, 1.0));
-    col = mix(col, jamb, clamp((rev - sd) / uPx + 0.5, 0.0, 1.0));
-  }
-  // Stone sill under the opening.
+  // WR-1867: the wall's own edge round the opening is a thin lit arris where the plaster turns into the reveal (the old flat
+  // dark ring of constant width on all sides is gone: the reveal itself is drawn inside the opening, revealCol, and is only
+  // visible where the camera can see it). Curved edges get one pixel of coverage (uPx, QD 2026-10-23 fix 5).
+  if (sd > -uPx && sd < 2.2 * uPx) col *= 1.0 + 0.32 * smoothstep(2.2 * uPx, 0.0, sd) * smoothstep(-uPx, 0.0, sd);
+  // The stone sill projects in front of the wall (WR-1867): seen from above, its top face runs from the opening's lower edge
+  // towards the camera, then its front face, then the shade it throws on the wall. A screen row below the opening lies
+  // lam0 of the way to the camera out of the wall plane: p = vp + (g - vp) * (1 + lam0).
   float r = 0.5 * (uWin.z - uWin.x);
-  if (abs(p.x - cx) < r + rev + 0.015 && p.y < uWin.y && p.y > uWin.y - 0.022) {
+  vec2 vps = vec2(0.5 * uAspect, ${gf(REVEAL.VPY)});
+  float sx0 = uWin.x - ${gf(REVEAL.HORN)} - 0.012, sx1 = uWin.z + ${gf(REVEAL.HORN)} + 0.012;
+  float lam0 = (vps.y - p.y) / (vps.y - uWin.y) - 1.0;
+  float yFront = vps.y - (vps.y - uWin.y) * (1.0 + ${gf(REVEAL.LP)});
+  float sillT = ${gf(REVEAL.SILL_T)};
+  if (lam0 > 0.0 && p.y > yFront - sillT - 0.045) {
+    float gxT = vps.x + (p.x - vps.x) / (1.0 + lam0);                // across, in the wall plane
+    float gxF = vps.x + (p.x - vps.x) / (1.0 + ${gf(REVEAL.LP)});
     vec3 stone = vec3(0.50, 0.47, 0.43) * (0.85 + 0.2 * fbm(p * 30.0));
-    col = stone * wallLight(p) * (0.75 + 0.35 * smoothstep(uWin.y - 0.022, uWin.y - 0.004, p.y));
+    float k = clamp(lam0 / ${gf(REVEAL.LP)}, 0.0, 1.0);
+    if (lam0 < ${gf(REVEAL.LP)}) {
+      if (gxT > sx0 && gxT < sx1) {
+        col = stone * wallLight(p) * (1.02 + 0.30 * smoothstep(0.80, 1.0, k) - 0.20 * (1.0 - k));   // the top face; its nosing at the front lip catches the flame
+        col *= 1.0 - 0.45 * smoothstep(0.010, 0.0, min(gxT - sx0, sx1 - gxT));                       // worn, rounded ends
+      }
+    } else if (p.y > yFront - sillT) {
+      if (gxF > sx0 && gxF < sx1) {
+        float kf = (yFront - p.y) / sillT;
+        col = stone * wallLight(p) * (0.62 - 0.20 * kf);                                           // the front face turns from the flame
+        col *= 1.0 - 0.50 * exp(-pow((kf - 0.80) / 0.07, 2.0));                                    // a drip groove under the nosing
+      }
+    } else if (gxF > sx0 - 0.02 && gxF < sx1 + 0.02) {
+      col *= 1.0 - 0.55 * exp(-(yFront - sillT - p.y) / 0.014);                                    // the shade it throws on the wall
+    }
   }
   // The window: glass inside the frame band, wooden frame, mullion and transom.
   float fw = 0.012, mw = 0.009;
   if (sd < 0.5 * uPx) {
     vec3 outside = col;
-    vec2 wuv = vec2((p.x - uWin.x) / (uWin.z - uWin.x), (p.y - uWin.y) / (uWin.w - uWin.y));
+    // WR-1867: the glass, its frame, the bars and the drops all lie in the glass plane, behind the wall's opening: they are
+    // read at pg, and sdg is the glass-plane opening's distance in screen units (the wall's own edge, sd, still clips it).
+    vec2 pg = glassP(p);
+    float sdg = archSD(pg) * (1.0 - RV_S);
+    vec2 wuv = vec2((pg.x - uWin.x) / (uWin.z - uWin.x), (pg.y - uWin.y) / (uWin.w - uWin.y));
     vec4 hs = texture2D(uH, wuv);
     float h = hs.r, wet = hs.g;
     float hx = H(wuv + vec2(uHTexel.x, 0.0)) - H(wuv - vec2(uHTexel.x, 0.0));
@@ -576,15 +761,18 @@ void main() {
     gc += FIRE * uFl.z * (0.10 * exp(-dot(toF, toF) / 0.004) + 0.035 * exp(-dot(toF, toF) / 0.05)) * (1.0 - 0.5 * cover);
     col = gc;
     // Frame band along the opening, mullion, transom at the spring line: dark oak, lit from the room side.
-    float inFrame = clamp((sd + fw) / uPx + 0.5, 0.0, 1.0);
-    float bars = clamp((mw * 0.5 - min(abs(p.x - cx), abs(p.y - uSpring))) / uPx + 0.5, 0.0, 1.0);
+    float inFrame = clamp((sdg + fw) / uPx + 0.5, 0.0, 1.0);
+    float bars = clamp((mw * 0.5 - min(abs(pg.x - cx), abs(pg.y - uSpring))) / uPx + 0.5, 0.0, 1.0);
     float frame = max(inFrame, bars);
     if (frame > 0.0) {
       float grain = 0.85 + 0.15 * noise(vec2(p.x * 160.0, p.y * 8.0) + vec2(0.0, step(0.5, bars) * 40.0));
       vec3 oak = vec3(0.22, 0.14, 0.08) * grain;
-      float bevel = 1.0 - smoothstep(0.0, 0.004, inFrame > 0.0 ? max(-sd, 0.0) : 0.004);
+      float bevel = 1.0 - smoothstep(0.0, 0.004, inFrame > 0.0 ? max(-sdg, 0.0) : 0.004);
       col = mix(col, oak * wallLight(p) * (0.75 + 0.35 * bevel), frame);
     }
+    // Between the wall's opening and the glass-plane opening lies the reveal: the sill's top, the near jamb, the arch's edge.
+    float inGl = clamp(0.5 - sdg / uPx, 0.0, 1.0);
+    if (inGl < 1.0) col = mix(revealCol(p, plaster), col, inGl);
     col = mix(outside, col, clamp(0.5 - sd / uPx, 0.0, 1.0));
   }
   // Desk: walnut, the grain running across; lit from the flame above (cosine and distance), shaded around the
@@ -606,9 +794,10 @@ void main() {
     // plane (depth = 3x screen height, as dz): the book stack blocks the flame's direct light, its shadow falling away
     // from the candle and softening with distance; each prop occludes the room light at its foot.
     vec2 q = vec2(p.x, p.y * 3.0);
-    vec2 bc = vec2(0.5 * (uBooks.x + uBooks.z), 1.5 * (uBooks.y + uBooks.w));
-    vec2 bh = vec2(0.5 * (uBooks.z - uBooks.x), 1.5 * (uBooks.w - uBooks.y));
-    float hb = uBooks.w - uBooks.y;                        // stack height: its faces stand upright on screen
+    // WR-1865: the stack's footprint on the desk (x from its left to its right edge, depth ${gf(BK_DEP)} from the front line) and its height.
+    vec2 bc = vec2(0.5 * (uBooks.x + uBooks.z), ${BOOK_DEPTH_K}.0 * uBooks.y + ${gf(0.5 * BK_DEP)});
+    vec2 bh = vec2(0.5 * (uBooks.z - uBooks.x), ${gf(0.5 * BK_DEP)});
+    float hb = ${gf(BK_TOP)};
     vec2 F = vec2(fc.x, uCandle.y * 3.0);
     float lit = 1.0;                                       // ('cast' is reserved in GLSL ES)
     for (int i = 1; i <= 4; i++) {
@@ -631,13 +820,12 @@ void main() {
     // whole stack, wider than the books, which the stack seemed to float over. The shade now follows the stack's own outline
     // (three boxes: the green and the red spine and the top book), a soft halo that is largest at the foot and a tight dark line
     // on every side, the candle's side too: where a book meets the desk the occlusion does not depend on the light's side.
-    float bwS = uBooks.z - uBooks.x;
-    float sdS = min(boxSD(p - vec2(0.5 * (uBooks.x + uBooks.z), uBooks.y + 0.19 * hb), vec2(0.5 * bwS, 0.19 * hb)),
-      min(boxSD(p - vec2(uBooks.x + 0.5 * (bwS - 0.015), uBooks.y + 0.52 * hb), vec2(0.5 * (bwS - 0.055), 0.14 * hb)),
-          boxSD(p - vec2(uBooks.x + 0.03 + 0.31 * bwS, uBooks.y + 0.76 * hb), vec2(0.31 * bwS, 0.10 * hb))));
-    sdS = sdS + 0.35 * max(p.y - (uBooks.y + 0.38 * hb), 0.0);                       // the stack's shade fades above the spine's foot
-    float ao = 1.0 - 0.42 * exp(-max(sdS, 0.0) / 0.030) * smoothstep(-0.003, 0.0, sdS);
-    ao *= 1.0 - 0.60 * exp(-max(sdS, 0.0) / 0.004) * smoothstep(-0.003, 0.0, sdS);
+    // WR-1865: the shade follows the three footprints on the desk themselves (bkFoot, x and depth), so the contact line runs along
+    // the real front edge of the bottom book (tilted by its yaw), and the halo is the deeper the closer the floor is to its foot.
+    // Distances are in desk units (depth is 3x the screen's), so the halo reaches 3x less far in front of the stack than beside it.
+    float sdS = bkFoot(vec2(p.x - uBooks.x, ${BOOK_DEPTH_K}.0 * (p.y - uBooks.y)));
+    float ao = 1.0 - 0.42 * exp(-max(sdS, 0.0) / 0.075) * smoothstep(-0.009, 0.0, sdS);
+    ao *= 1.0 - 0.60 * exp(-max(sdS, 0.0) / 0.012) * smoothstep(-0.009, 0.0, sdS);
     ao *= 1.0 - 0.60 * exp(-max(length(vec2(p.x - uCandle.x, dz)) - uCandle.w * 2.0, 0.0) / 0.08);   // the saucer's foot (WR-1552: 2.0 radii)
     ao *= 1.0 - 0.45 * exp(-max(length(vec2(p.x - uCandle.x, dz)) - uCandle.w * 2.0, 0.0) / 0.012);  // and its tight contact line
     // Most of the light this far out is the wall's bounce, arriving from behind and above: each prop blocks it for the
@@ -734,33 +922,12 @@ void main() {
     if (rbk > 0.0 && p.x > uBooks.x && p.x < uBooks.z)
       col += vec3(0.10, 0.20, 0.14) * (AMB * 1.3 + FIRE * uFl.z * 0.10 + 2.0 * sideFill(p)) * 0.40 * exp(-rbk / 0.013) * smoothstep(uBooks.x, uBooks.x + 0.02, p.x) * smoothstep(uBooks.z, uBooks.z - 0.02, p.x);
   }
-  // Three books lying on the desk to the right, lit from the flame; the top one lies askew, 4 degrees, on the raised
-  // headband of the one below (QD 2026-10-24 fix 7: an odd count, one leaning). All three stay inside uBooks and inside
-  // the old two-book outline, so the contact shadows above and tools/contact.py's masks still hold.
-  if (p.x > uBooks.x && p.x < uBooks.z && p.y > uBooks.y && p.y < uBooks.w) {
-    float bw = uBooks.z - uBooks.x, hgt = uBooks.w - uBooks.y, v = (p.y - uBooks.y) / hgt;
-    vec2 d = p - fc;
-    vec3 L = AMB * 1.5 + FIRE * uFl.z * (0.05 / (dot(d, d) + 0.02) + 0.12) + 2.2 * sideFill(p);   // + the wall's bounce, as the desk, and the warm pool on this side
-    // Where a book lies on the one below, the lower spine's top is in contact shade (QD 2026-10-25 fix 6); the top
-    // book's shade fades as the air wedge under it opens.
-    float yTop = uBooks.y + 0.66 * hgt + max(p.x - uBooks.x - 0.03, 0.0) * 0.02619;   // WR-1860: tan 1.5 degrees (was 4: the top book hovered on a wedge)
-    if (v < 0.38) {
-      col = bookSpine(p, (p.x - uBooks.x) / bw, v / 0.38, vec3(0.10, 0.20, 0.14), 0.75, 1.0, L);
-      float over = smoothstep(uBooks.x + 0.016, uBooks.x + 0.024, p.x) * (1.0 - smoothstep(uBooks.z - 0.039, uBooks.z - 0.031, p.x));
-      col *= 1.0 - 0.50 * over * exp(-(uBooks.y + 0.38 * hgt - p.y) / 0.0035);
-    } else if (v < 0.66 && p.x > uBooks.x + 0.02 && p.x < uBooks.z - 0.035) {
-      col = bookSpine(p, (p.x - uBooks.x - 0.02) / (bw - 0.055), (v - 0.38) / 0.28, vec3(0.30, 0.09, 0.07), 0.30, 2.0, L);
-      float over = smoothstep(uBooks.x + 0.026, uBooks.x + 0.034, p.x) * (1.0 - smoothstep(0.58, 0.64, (p.x - uBooks.x - 0.03) / bw));
-      col *= 1.0 - 0.45 * over * exp(-(yTop - p.y) / 0.0035) * exp(-(yTop - uBooks.y - 0.66 * hgt) / 0.006);
-    } else {
-      vec2 r = p - vec2(uBooks.x + 0.03, uBooks.y + 0.66 * hgt);
-      vec2 t = mat2(0.99966, -0.02618, 0.02618, 0.99966) * r;   // into the top book's frame, tilted up 1.5 degrees
-      float len = 0.62 * bw, th = 0.20 * hgt;
-      if (t.x > 0.0 && t.x < len && t.y <= 0.0 && v >= 0.66)
-        col *= 0.18 + 0.30 * smoothstep(0.0, 0.5, t.x / len - 0.5);   // the narrow wedge under it, in deep shadow: it rests on the headband
-      float cov = clamp(min(min(t.x, len - t.x), min(t.y, th - t.y)) / uPx + 0.5, 0.0, 1.0);   // tilted edges, antialiased
-      if (cov > 0.0) col = mix(col, bookFore(p, t.x / len, t.y / th, vec3(0.42, 0.28, 0.14), 3.0, L), cov);
-    }
+  // WR-1865: three boxes lying on the desk (bkShade above), each pixel the nearest hit of its ray; three taps a third of a pixel
+  // apart in y give the horizontal edges (the cover's front edge, a book's top) coverage instead of stairs.
+  if (p.x > uBooks.x - 0.004 && p.x < uBooks.z + 0.004 && p.y > uBooks.y - 0.006 && p.y < uBooks.w) {
+    vec4 s0 = bkShade(p + vec2(0.0, -0.33 * uPx)), s1 = bkShade(p), s2 = bkShade(p + vec2(0.0, 0.33 * uPx));
+    float cv = s0.a + s1.a + s2.a;
+    if (cv > 0.0) col = mix(col, (s0.rgb * s0.a + s1.rgb * s1.a + s2.rgb * s2.a) / cv, cv / 3.0);
   }
   // WR-1552 item 2 (owner Dec 2: the opening pages were not connected to the back and the cover): the open book is built
   // as a book. A cover board with thickness (tcb) lies on the desk; on it two page blocks, inset from the board, whose top
@@ -1078,17 +1245,19 @@ void main() {
       col *= (1.0 - 0.70 * under) * (1.0 - 0.40 * soft);
       float rb = yb - p.y;
       col += vec3(0.60, 0.55, 0.47) * (AMB * 0.8 + FIRE * uFl.z * 0.10 + 1.5 * sideFill(p)) * 0.30 * step(0.0, rb) * exp(-rb / 0.011 - pow((p.x - S.x) / (0.30 * S.z), 2.0));
-      // A hint of steam off the tea: two slow wisps, whole cycles per 60 s so it never jumps.
-      vec2 sp = vec2(p.x - uCup.x, p.y - (uCup.y + uCup.w));
-      if (sp.y > 0.0 && sp.y < 0.12 && abs(sp.x) < 0.05) {
-        float hh = sp.y / 0.12, st = 0.0;
-        for (int w = 0; w < 2; w++) {
-          float fw = float(w);
-          float cxw = 0.011 * sin(6.2831853 * uSteam * (1.0 + fw) + hh * 7.0 + fw * 2.0) * (0.4 + hh) + (fw - 0.5) * 0.014;
-          float body = exp(-pow((sp.x - cxw) / (0.007 + 0.014 * hh), 2.0));
-          st += body * (0.55 + 0.45 * sin(6.2831853 * (hh * 2.0 - uSteam * 3.0) + fw * 1.7));
+      // WR-1866 (owner Dec 2: the steam can be more defined): three thin strands rise from the tea, each a ribbon that starts narrow
+      // and sharp, widens and fades as it climbs, its sideways position and its thickness carried up from what the tea released
+      // earlier (candle.js steamAt: no phase, nothing that wraps). The flame's side of each ribbon is the brighter one.
+      vec2 sp = vec2(p.x - uCup.x, p.y - (uCup.y + uCup.w - 0.004));
+      if (sp.y > 0.0 && sp.y < ${gf(STEAM_H)} && abs(sp.x) < 0.08) {
+        float hh = sp.y / ${gf(STEAM_H)}, st = 0.0;
+        for (int w = 0; w < 3; w++) {
+          float cx = (float(w) - 1.0) * 0.011 * (1.0 - 0.3 * hh) + hat8(uStX[2 * w], uStX[2 * w + 1], hh * 7.0) * (0.35 + 1.15 * hh);
+          float dx = (sp.x - cx) / (0.0042 + 0.0105 * hh);
+          float dens = mix(0.40, 1.0, hat4(uStD[w], hh * 3.0));
+          st += exp(-dx * dx) * dens * (0.78 + 0.30 * clamp(-dx, -1.0, 1.0)) * smoothstep(0.0, 0.05, hh) * (1.0 - smoothstep(0.30, 1.0, hh));
         }
-        col += (AMB * 0.9 + FIRE * uFl.z * 0.13 + sideFill(p)) * 0.55 * st * smoothstep(0.0, 0.10, hh) * (1.0 - smoothstep(0.30, 1.0, hh));
+        col += (AMB * 0.9 + FIRE * uFl.z * 0.13 + sideFill(p)) * 1.05 * min(st, 1.3);
       }
       if (q.x > 0.0 && q.x < 1.0 && q.y > 0.0 && q.y < 1.0) {
         vec4 c4 = texture2D(uCupC, q);
@@ -1134,6 +1303,7 @@ sim.warm(15);   // the glass is already wet at the first frame
 const grain = rng('candlelit-study-grain');
 const insts = new Float32Array(sim.maxPrims * FLOATS_PER_INSTANCE);
 const moteW = new Float32Array(4 * MOTES.LAYERS), moteE = new Float32Array(4 * MOTES.LAYERS);
+const steamX = new Float32Array(STEAM.STRANDS * STEAM.N), steamD = new Float32Array(STEAM.STRANDS * 4);
 let last = candle.at(0);
 let mapDrawn = false;   // whether the last composite draw used the photographic map (loaded is not yet drawn)
 window.WA_STUDY = { candle, layout, stats: () => sim.stats(), instanced: null };
@@ -1284,7 +1454,10 @@ run({
         gl.uniform4f(pComp.loc('uCup'), L.cup.x, L.cup.base, L.cup.r, L.cup.h);
         gl.uniform4f(pComp.loc('uTent'), L.tent.x, L.tent.y0, L.tent.hw, L.tent.h);
         gl.uniform1f(pComp.loc('uTentD'), L.tent.dd);
-        gl.uniform1f(pComp.loc('uSteam'), f.phase('fall') / 60);
+        const st = steamAt(candle.key, f.t);   // WR-1866: sideways offsets and densities of the steam strands, from the delayed noise (no phase)
+        steamX.set(st.x); steamD.set(st.d);
+        gl.uniform4fv(pComp.loc('uStX'), steamX);
+        gl.uniform4fv(pComp.loc('uStD'), steamD);
         gl.uniform4f(pComp.loc('uDrip'), L.drip.x, L.drip.len, L.drip.w, L.drip.bead);
         const ms = motesAt(candle.key, f.t);
         gl.uniform3f(pComp.loc('uMoteCell'), MOTES.CELL[0], MOTES.CELL[1], MOTES.CELL[2]);
