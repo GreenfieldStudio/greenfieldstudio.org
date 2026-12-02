@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Candlelit Study, live scene</title>
+<meta name="description" content="A candle burning on a wooden desk by a rainy arched window at night, drawn live in your browser by our own code.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Candlelit Study, live scene">
+<meta property="og:description" content="A candle burning on a wooden desk by a rainy arched window at night, drawn live in your browser by our own code.">
+<meta property="og:image" content="share.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A lit candle on a dark wooden desk below an arched window with rain outside.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="share.jpg">
+<link rel="stylesheet" href="../shared/ui.css">
+<style>
+  .wa-stage { height: 70vh; min-height: 240px; }
+  main { padding: var(--gutter); }
+</style>
+</head>
+<body>
+<div class="wa-stage" id="stage"><canvas id="scene" aria-label="A candle burning on a wooden desk in front of an arched window with rain running down the glass at night"></canvas></div>
+<main><div id="sound"></div><div id="card"></div>
+<noscript><p class="wa-noscript">This scene is drawn live by JavaScript, which is off in this browser. Turn it on to see the candle and the rain.</p>
+<aside class="wa-card" aria-label="Candlelit Study"><h2 class="wa-card-title">Candlelit Study</h2><p class="wa-card-text">A candle burning on a desk by a rainy window at night, with an open book, a cup of tea and a framed picture, drawn live in your browser by our own code. The plaster wall's grain comes from a CC0 plaster photograph (Poly Haven).</p><div class="wa-card-actions"><a class="wa-btn wa-btn-brass" href="https://www.youtube.com/@Greenfield.Ambience" rel="noopener">Films on the channel</a><a class="wa-btn" href="https://www.youtube.com/@Greenfield.Ambience?sub_confirmation=1" rel="noopener">Subscribe</a></div></aside></noscript></main>
+<script src="../shared/funnel.js"></script>
+<script type="module" src="scene.js"></script>
+</body>
+</html>

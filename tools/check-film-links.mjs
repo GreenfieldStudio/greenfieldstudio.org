@@ -130,7 +130,7 @@ test('no link without the package or its scene page; a broken links.json fails l
 
 test('a live page marked noindex is not in the sitemap, and the footer links the hub', () => {
   const sitemap = readFileSync(join(ROOT, 'sitemap.xml'), 'utf8');
-  for (const p of ['ambience/live/', 'ambience/live/rain-window/']) {
+  for (const p of ['ambience/live/', 'ambience/live/rain-window/', 'ambience/live/candlelit-study/']) {
     const noindex = /<meta name="robots" content="[^"]*noindex/.test(readFileSync(join(ROOT, p, 'index.html'), 'utf8'));
     if (noindex) assert.ok(!sitemap.includes(`<loc>https://greenfieldstudio.org/${p}</loc>`), `${p} is noindex but listed in the sitemap`);
   }

@@ -55,3 +55,28 @@ and `site/links.json` at `/ambience/live/links.json`. All paths inside are relat
 
 - `node tools/package.mjs --verify .` from the web-ambient project, or compare MANIFEST.json sha256 values yourself.
 - `node tools/check.mjs` (and `--browser` under the RENDER-LOCK rules) runs from inside this folder.
+
+# Candlelit Study take-in, 2026-12-02 (WR-1552)
+
+Package `web-ambient-2026-12-02` (scenes candlelit-study and rain-window), built from web-ambient commit `435ad2a`
+(PR https://github.com/GreenfieldStudio/web-ambient/pull/2, a draft). What was taken in:
+
+- `ambience/live/candlelit-study/` (20 files incl. the plaster map and nine prop images), `ambience/live/index.html` (hub, two cards) and
+  `ambience/live/links.json` (the study entry): the package's files, MANIFEST sha256 verified before committing (git stores text as LF here, the
+  package's CRLF text files are LF in the blob; the 2 images and the map are binary and identical).
+- NOT taken from the package: `shared/*` and the rest of `rain-window/`. That package was built from a tree that lacks the WR-1272 fixes
+  of the 2026-11-26 take-in above (Sound on after Pause all, Resume, mono fold, trail beads), so copying them would have reverted the
+  live rain scene. The study runs on the files already here, plus one change to `rain-window/drops.js`: the study's `dropPow` option
+  (size-draw exponent, default 2 = the old behaviour, so the rain scene is unchanged; 2 lines, from the package's drops.js).
+- `tools/audit.mjs` lists the study page; `tools/check-film-links.mjs` checks it is noindex and not in the sitemap. The study has no film
+  (`film: null`), so no film page gets a "Try it live" link.
+
+## Third-party texture
+
+`ambience/live/candlelit-study/textures/plaster_wall.jpg`: study wall plaster map, CC0 1.0 (derived), built by `tools/plaster_map.py` from two files of
+Poly Haven (https://polyhaven.com) grey_plaster_03, licence CC0 1.0 (https://polyhaven.com/license), downloaded Fri Nov 27 2026:
+
+- `grey_plaster_03_diff_1k.jpg` (tone detail), 486612 bytes: https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/grey_plaster_03/grey_plaster_03_diff_1k.jpg
+- `grey_plaster_03_nor_gl_1k.jpg` (surface normal), 467515 bytes: https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/grey_plaster_03/grey_plaster_03_nor_gl_1k.jpg
+
+Stored in the visitor's browser (never sent anywhere): `wa-mix-candlelit-study` (sound-mix slider levels), same kind as the rain scene's; the privacy page's live-scene line covers it.

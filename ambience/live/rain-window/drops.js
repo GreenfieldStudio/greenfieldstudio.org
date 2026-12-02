@@ -26,6 +26,7 @@ export function createRain(opts = {}) {
   const L = Object.assign({}, LIMITS, opts.limits);
   const rate = opts.rate ?? 150; // landing drops per second per unit of pane area
   const [rMin, rSpread] = opts.dropR ?? [1.1, 4.4]; // landing radius (view px): rMin + rSpread * u^2
+  const dropPow = opts.dropPow ?? 2;  // exponent of the size draw: higher = more tiny drops, fewer large (the study uses 3)
   let aspect = opts.aspect ?? 16 / 9;
   let t = opts.t0 ?? 0;
   let uid = 1;
@@ -174,7 +175,7 @@ export function createRain(opts = {}) {
     let acc = -Math.log(1 - rnd());
     while (acc < lambda) {
       const u = rnd();
-      land(rnd() * aspect, rnd() * 1.04 - 0.02, (rMin + rSpread * u * u) * PX); // most drops small, a few large (sub-pixel specks read as stars)
+      land(rnd() * aspect, rnd() * 1.04 - 0.02, (rMin + rSpread * (dropPow === 2 ? u * u : Math.pow(u, dropPow))) * PX); // most drops small, a few large (sub-pixel specks read as stars)
       acc += -Math.log(1 - rnd());
     }
     // Beads evaporate at the end of their life (they shrink in fill(), then go).

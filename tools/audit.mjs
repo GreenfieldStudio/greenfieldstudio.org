@@ -53,6 +53,7 @@ const PAGES = [
   // canonical or og:url to check; the scene page has no <h1> (its title is the card's <h2>).
   { path: 'ambience/live/', name: 'live-hub', standalone: true },
   { path: 'ambience/live/rain-window/', name: 'live-rain-window', standalone: true, h1: 0 },
+  { path: 'ambience/live/candlelit-study/', name: 'live-candlelit-study', standalone: true, h1: 0 },
   { path: 'this-page-does-not-exist/', name: '404', status: 404 },
 ];
 const VIEWPORTS = [
