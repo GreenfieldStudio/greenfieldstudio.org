@@ -12,9 +12,10 @@ import { program, fullscreenTriangle, FULLSCREEN_VS, renderTarget, glCount } fro
 import { rng } from '../shared/prng.js';
 import { startOffset } from '../shared/clock.js';
 import { createRain, FLOATS_PER_INSTANCE, PX } from '../rain-window/drops.js';
-import { createCandle, layout, studyRain, SCALE, MOTES, motesAt, BOOKS, BOOK_DEPTH_K, STEAM, steamAt, REVEAL } from './candle.js';
+import { createCandle, layout, studyRain, SCALE, MOTES, motesAt, BOOKS, BOOK_DEPTH_K, STEAM, steamAt, REVEAL,
+  deskShadowR, meltDrop, poolAt, dripsAt, DRIPS, STUDY, LEAF, studyAt, leafPoly, penPoint } from './candle.js';
 import { exteriorPhases, fallRatios } from './exterior.js';
-import { PLASTER_URL,PLASTER_UNIT, plasterSupported, withPlaster, loadPlaster } from './plaster.js';
+import { PLASTER_URL, PLASTER_UNIT, plasterSupported, withPlaster, loadPlaster } from './plaster.js';
 import { mountSound } from '../shared/audio.js';
 import { mountControls } from '../shared/controls.js';
 import { mountMixer } from '../shared/mixer.js';
@@ -194,6 +195,7 @@ const BK_GLSL = BOOKS.map((b, k) => {
 const BK_DEP = Math.max(...BOOKS.map((b) => b.cd + b.hd * Math.cos(b.yaw * Math.PI / 180) + b.hx * Math.abs(Math.sin(b.yaw * Math.PI / 180))));
 const BK_TOP = Math.max(...BOOKS.map((b) => b.zt));
 const STEAM_H = STEAM.H;
+const WAX_TRANS = 0.0032;   // WR-1873: strength of the flame's light carried through the pillar's wax (see the pillar sprite block)
 
 // (3) Composite. p in pane units: x in [0, uAspect], y up in [0, 1].
 const COMP_FS = HIGHP + `varying vec2 vUv;
@@ -218,6 +220,14 @@ uniform float uSprites;        // 1 once the four sprites have loaded; the drawn
 uniform vec4 uCupS, uPillarS;    // sprite centre x, y, box width (pane units), unused
 uniform sampler2D uPillarC, uPillarN;    // the baked pillar candle (QD 2026-11-03 fix 1)
 uniform vec4 uDrip;            // wax drip: centre x, length below the rim, half width, foot bead radius
+uniform vec4 uMelt;            // WR-1868: how far the burn has lowered the rim (pane units), the wax pool's growth 0..1 (the rim uCandle.z and the flame are already lowered)
+uniform vec4 uDr[6];           // WR-1868: new drips: x across the front face (-1..1), length run, rim drop at their start, half width (candle.js dripsAt)
+uniform float uDrS[6];         // and how far each has set (0 liquid .. 1 solid)
+uniform vec4 uPage;            // WR-1869: left page seed, right page seed, lines written on the right page, seconds since the pencil began
+uniform vec4 uPage2;           // seconds a line takes, marks fade (reduced motion), the turning leaf's front seed, its back seed
+uniform vec4 uLeafT;           // leaf on 0/1, eased turn e 0..1
+uniform vec4 uLx[4], uLz[4];   // the turning leaf's cross section: 16 points, x from the fold and z above the desk line (candle.js leafPoly)
+uniform vec4 uPen;             // the pencil's contact point on the page (x, y), its glow 0..1, its lift above the page
 uniform vec3 uMoteCell;        // dust mote cell size per layer, pane units (candle.js MOTES)
 uniform vec4 uMoteW[3];        // per layer: common wander x, y (cells), unused, unused
 uniform vec4 uMoteE[3];        // per layer: eddy 1 x, y, eddy 2 x, y (cells)
@@ -477,6 +487,57 @@ float pageZ(float s, float side, float v, float pb) {
   float curl = side > 0.0 ? 0.32 * smoothstep(0.80, 1.0, s) * (1.0 - smoothstep(0.0, 0.5, v)) : 0.0;
   float rip = 0.012 * sin(v * 7.0 + s * 4.0) * smoothstep(0.1, 0.5, s);
   return pb * (g + curl + rip);
+}
+// WR-1869: the pencil's marks on a page (side +1 right, -1 left; s 0 fold .. 1 fore-edge; v 0..1 front to back). ${STUDY.LINES} rows of
+// strokes in word-like groups, no letters: each stroke a wobbling line whose height and frequency come from a hash of its group
+// and the page's seed. written: lines done (0..${STUDY.LINES}); penT, Tl: seconds since the pen began and a line's seconds, for the glow
+// of strokes the pen has just laid (it takes ${STUDY.GLOW_S} s to go; candle.js studyAt writes a line in ${1 - STUDY.RET} of its time).
+// Returns (ink 0..1, glow 0..1).
+vec2 pageMarks(float side, float s, float v, float seed, float written, float penT, float Tl) {
+  float ln = floor((${gf(STUDY.ROW0)} - v) / ${gf(STUDY.ROW_STEP)} + 0.5);
+  if (ln < 0.0 || ln > ${gf(STUDY.LINES - 1)}) return vec2(0.0);
+  float a = side > 0.0 ? (s - ${gf(STUDY.U0)}) / ${gf(STUDY.U_SPAN)} : (${gf(STUDY.U0 + STUDY.U_SPAN)} - s) / ${gf(STUDY.U_SPAN)};
+  if (a < 0.0 || a > 1.0) return vec2(0.0);
+  float wr = written - ln;
+  if (wr <= 0.0) return vec2(0.0);
+  float rev = wr >= 1.0 ? 1.0 : 1.0 - smoothstep(wr - 0.006, wr + 0.006, a);
+  float c = a * 10.0 + 4.0 * hash2(vec2(seed * 91.0, ln + 3.0));
+  float cell = floor(c), fr = c - cell;
+  vec3 h = vec3(hash2(vec2(cell + seed * 37.0, ln * 1.7 + 0.3)), hash2(vec2(cell * 1.3 + seed * 53.0, ln + 7.1)), hash2(vec2(cell + seed * 17.0 + 9.0, ln * 2.3)));
+  float keep = step(0.14, h.x) * smoothstep(0.0, 0.12, fr) * smoothstep(1.0, 0.86, fr);
+  float vi = ${gf(STUDY.ROW0)} - ${gf(STUDY.ROW_STEP)} * ln;
+  float wob = (0.0009 + 0.0016 * h.y) * sin(a * (150.0 + 120.0 * h.z) + 6.28 * h.x) + 0.0006 * sin(a * 430.0 + 6.28 * h.y);
+  float d = abs((v - vi) * uTentD - wob), w = max(0.0007, 0.55 * uPx);
+  float ink = (1.0 - smoothstep(w, w + 0.9 * uPx, d)) * keep * rev;
+  float age = penT - (ln + ${gf(1 - STUDY.RET)} * a) * Tl;
+  float gl = age >= 0.0 ? exp(-age / ${gf(STUDY.GLOW_S)}) : 0.0;
+  float aura = (1.0 - smoothstep(0.0, 6.0 * w + 2.0 * uPx, d)) * keep * rev;
+  return vec2(ink, ink * gl * 0.9 + aura * gl * 0.30);
+}
+// WR-1860 / WR-1869: the lit paper of a page or of the turning leaf, with the marks laid on it (mk: ink, glow), n the visible face's
+// normal (x, up, depth), ldn the unit vector to the flame, nearB its inverse-square strength. The leaf and the page use this one
+// function, so a leaf that has not lifted yet is the page it lies on.
+vec3 paperShade(float bs, float bside, float v, vec3 n, vec3 ldn, float nearB, vec2 p, vec2 mk) {
+  float lam = smoothstep(-0.30, 0.95, dot(n, ldn));   // WR-1860: a soft ramp, not a hard clamp: the clamp drew a vertical shade edge on the right page
+  // WR-1860 (owner Dec 2: the pages look hatched): 24 hard-edged text rows were 3 px apart at the live tier and
+  // beat into a hatch. Now 11 soft rows (about 7 px), faint, with soft word breaks, so the sheet's own shading
+  // carries the picture: a curved leaf, brightest where it turns to the flame, falling off into the fold and
+  // towards its outer edge and back.
+  float row = fract(v * 11.0);
+  float lineM = smoothstep(0.22, 0.50, row) * (1.0 - smoothstep(0.50, 0.78, row));
+  float word = smoothstep(0.25, 0.60, noise(vec2(bs * 14.0 + bside * 3.0, floor(v * 11.0) * 3.7)));
+  float margin = smoothstep(0.12, 0.20, bs) * smoothstep(0.88, 0.80, bs) * smoothstep(0.08, 0.16, v) * smoothstep(0.92, 0.84, v);
+  vec3 paper = vec3(0.78, 0.69, 0.52) * (0.95 + 0.06 * noise(p * 300.0)) * (1.0 - 0.07 * lineM * word * margin);
+  paper *= 1.0 - 0.62 * mk.x;                                        // graphite
+  float gut = 1.0 - 0.60 * exp(-bs / 0.12);                         // the fold's own shade, a wide soft ramp
+  gut *= 0.86 + 0.14 * smoothstep(0.0, 0.45, bs);                    // the leaf rises from the fold to its crest
+  gut *= 1.0 - 0.20 * smoothstep(0.55, 1.0, bs);                     // and falls away to the outer edge
+  gut *= 1.0 - 0.14 * v;                                              // the far part of the sheet lies further from the flame
+  gut *= 1.0 - 0.40 * exp(-pow(bs / 0.010, 2.0));                    // the crease
+  float rimB = exp(-(1.0 - ${gf(LEAF.INSET)} - v) / 0.04);                        // the back edge, turned to the flame
+  return paper * gut * (AMB * 1.5 + FIRE * uFl.z * (nearB * (0.12 + 2.2 * lam) + 0.07))
+    + FIRE * uFl.z * 0.10 * rimB * lam * nearB * 6.0
+    + vec3(1.0, 0.80, 0.42) * 0.55 * mk.y;                           // the glow of strokes just laid
 }
 // WR-1865 (owner Dec 2: the three books "look sideways ... 2D, like inside a bookshelf"): the stack is three boxes lying on the desk
 // (candle.js BOOKS), seen from a camera a little above it like the open book: screen y = height z + depth d / ${BOOK_DEPTH_K}. Each
@@ -1032,24 +1093,10 @@ void main() {
               float dzds = (pageZ(bs + e, bside, v, pbk) - pageZ(max(bs - e, 0.0), bside, v, pbk)) / (e + min(bs, e));
               float dzdx = dzds * bside / hwB * 1.2;
               vec3 n = normalize(vec3(-dzdx, 1.0, 0.0));
-              float lam = smoothstep(-0.30, 0.95, dot(n, ldn));   // WR-1860: a soft ramp, not a hard clamp: the clamp drew a vertical shade edge on the right page
-              // WR-1860 (owner Dec 2: the pages look hatched): 24 hard-edged text rows were 3 px apart at the live tier and
-              // beat into a hatch. Now 11 soft rows (about 7 px), faint, with soft word breaks, so the sheet's own shading
-              // carries the picture: a curved leaf, brightest where it turns to the flame, falling off into the fold and
-              // towards its outer edge and back.
-              float row = fract(v * 11.0);
-              float lineM = smoothstep(0.22, 0.50, row) * (1.0 - smoothstep(0.50, 0.78, row));
-              float word = smoothstep(0.25, 0.60, noise(vec2(bs * 14.0 + bside * 3.0, floor(v * 11.0) * 3.7)));
-              float margin = smoothstep(0.12, 0.20, bs) * smoothstep(0.88, 0.80, bs) * smoothstep(0.08, 0.16, v) * smoothstep(0.92, 0.84, v);
-              vec3 paper = vec3(0.78, 0.69, 0.52) * (0.95 + 0.06 * noise(p * 300.0)) * (1.0 - 0.07 * lineM * word * margin);
-              float gut = 1.0 - 0.60 * exp(-bs / 0.12);                         // the fold's own shade, a wide soft ramp
-              gut *= 0.86 + 0.14 * smoothstep(0.0, 0.45, bs);                    // the leaf rises from the fold to its crest
-              gut *= 1.0 - 0.20 * smoothstep(0.55, 1.0, bs);                     // and falls away to the outer edge
-              gut *= 1.0 - 0.14 * v;                                              // the far part of the sheet lies further from the flame
-              gut *= 1.0 - 0.40 * exp(-pow(bs / 0.010, 2.0));                    // the crease
-              float rimB = exp(-(1.0 - inset - v) / 0.04);                        // the back edge, turned to the flame
-              bcol = paper * gut * (AMB * 1.5 + FIRE * uFl.z * (nearB * (0.12 + 2.2 * lam) + 0.07))
-                + FIRE * uFl.z * 0.10 * rimB * lam * nearB * 6.0;
+              // WR-1869: the page's own marks (the left page: the last leaf's back, all written; the right: what the pencil has laid so far)
+              vec2 mk = bside > 0.0 ? pageMarks(1.0, bs, v, uPage.y, uPage.z, uPage.w, uPage2.x) : pageMarks(-1.0, bs, v, uPage.x, 9.0, 1.0e4, uPage2.x);
+              mk *= uPage2.y;
+              bcol = paperShade(bs, bside, v, n, ldn, nearB, p, mk);
               bcov = clamp((yBack - dyp) / uPx + 0.5, 0.0, 1.0) * covX;
             }
           }
@@ -1057,6 +1104,77 @@ void main() {
       }
       col = mix(col, bcol, bcov);
     }
+  }
+  // WR-1869: the turning leaf. Its cross section (uLx, uLz: 16 points from the fold, candle.js leafPoly) is extruded along the book's depth,
+  // so a pixel meets it where the segment under its x puts the depth v = (y - z) / depth inside the page's extent; the nearest hit
+  // (smallest v) wins. It is shaded by paperShade, the page's own function, with the normal of the segment: the leaf at rest is the page.
+  // Its front is the right page's marks, its back the next left page's; the face that looks away from the flame is lit through (paper).
+  if (uLeafT.x > 0.5) {
+    float hwL = uTent.z, DbL = uTentD, pbL = uTent.w;
+    vec2 lp2 = p - uTent.xy;
+    if (abs(lp2.x) < hwL * 1.08 && lp2.y > -0.01 && lp2.y < hwL * 1.2 + DbL + 0.03) {
+      float bestV = 9.0, bestS = 0.0; vec2 bestT = vec2(1.0, 0.0);
+      for (int k = 0; k < ${LEAF.N}; k++) {
+        vec4 qx0 = uLx[k / 4], qz0 = uLz[k / 4], qx1 = uLx[(k + 1) / 4], qz1 = uLz[(k + 1) / 4];   // loop-index expressions only (WebGL 1 constant-index rule)
+        int c0 = k - 4 * (k / 4), c1 = (k + 1) - 4 * ((k + 1) / 4);
+        float x0 = c0 == 0 ? qx0.x : c0 == 1 ? qx0.y : c0 == 2 ? qx0.z : qx0.w;
+        float z0 = c0 == 0 ? qz0.x : c0 == 1 ? qz0.y : c0 == 2 ? qz0.z : qz0.w;
+        float x1 = c1 == 0 ? qx1.x : c1 == 1 ? qx1.y : c1 == 2 ? qx1.z : qx1.w;
+        float z1 = c1 == 0 ? qz1.x : c1 == 1 ? qz1.y : c1 == 2 ? qz1.z : qz1.w;
+        if (lp2.x >= min(x0, x1) - 0.6 * uPx && lp2.x <= max(x0, x1) + 0.6 * uPx) {
+          float dxs = x1 - x0;
+          float u = abs(dxs) > 1e-5 ? clamp((lp2.x - x0) / dxs, 0.0, 1.0) : 0.5;
+          float s = (float(k) + u) / ${gf(LEAF.N)};
+          float zz = mix(z0, z1, u);
+          float v = (lp2.y - zz) / DbL;
+          float cv = (1.0 - uLeafT.y) * 0.32 * pbL * smoothstep(0.80, 1.0, s) * (1.0 - smoothstep(0.0, 0.5, clamp(v, 0.0, 1.0)));   // the right page's curled corner lifts with the leaf
+          v = (lp2.y - zz - cv) / DbL;
+          if (v > ${gf(LEAF.INSET)} && v < ${gf(1 - LEAF.INSET)} && v < bestV) { bestV = v; bestS = s; bestT = normalize(vec2(dxs, z1 - z0) + vec2(1e-6, 0.0)); }
+        }
+      }
+      if (bestV < 9.0) {
+        vec2 n0 = vec2(-bestT.y, bestT.x);
+        bool front = n0.y >= 0.0;
+        vec3 nv = normalize(vec3(front ? n0 : -n0, 0.0));
+        vec3 ldrL = vec3(fc.x - p.x, uFlame.w - uTent.y, (uCandle.y - uTent.y - 0.5 * DbL) * 3.0);
+        float nearL = 0.05 / (dot(ldrL, ldrL) + 0.02);
+        vec3 ldnL = normalize(ldrL);
+        vec2 mkL = front ? pageMarks(1.0, bestS, bestV, uPage2.z, 9.0, 1.0e4, uPage2.x) : pageMarks(-1.0, bestS, bestV, uPage2.w, 9.0, 1.0e4, uPage2.x);
+        vec3 lc = paperShade(bestS, front ? 1.0 : -1.0, bestV, nv, ldnL, nearL, p, mkL);
+        lc += vec3(1.0, 0.62, 0.30) * uFl.z * 1.6 * nearL * (0.25 + max(dot(-nv, ldnL), 0.0)) * vec3(0.78, 0.69, 0.52);   // the flame shining through the sheet
+        float lcov = clamp((bestV - ${gf(LEAF.INSET)}) * DbL / uPx + 0.5, 0.0, 1.0) * clamp((${gf(1 - LEAF.INSET)} - bestV) * DbL / uPx + 0.5, 0.0, 1.0);
+        // a soft shade where the leaf rises off the page, so it does not look pasted
+        col = mix(col, lc, lcov);
+      }
+    }
+  }
+  // WR-1869: the magical pencil, small and floating above the right page: it never touches the paper, a faint shadow follows it. A
+  // painted barrel with a gold ferrule, a wooden cone, a graphite point; a soft warm glow gathers at the point (eased in and out by
+  // candle.js studyAt, never a flash). Its direction is fixed (leaning to the right, away from the writer's hand).
+  if (uPen.z > 0.002) {
+    float en = uPen.z;
+    vec2 tip = vec2(uPen.x, uPen.y + 0.006 + uPen.w);
+    vec2 ax = normalize(vec2(0.32, 0.947)), pr = vec2(-ax.y, ax.x);
+    vec2 sq = (p - vec2(uPen.x + 0.003, uPen.y - 0.001)) / vec2(0.011, 0.0028);
+    col *= 1.0 - 0.32 * en * exp(-dot(sq, sq));
+    vec2 q = p - tip;
+    float al = dot(q, ax), ac = dot(q, pr);
+    float L1 = 0.010, L2 = 0.052, hwP = 0.0028;
+    float hwA = al < L1 ? hwP * max(al, 0.0) / L1 : hwP;
+    if (al > -uPx && al < L2 + uPx) {
+      float pc = clamp((hwA - abs(ac)) / uPx + 0.5, 0.0, 1.0) * clamp(al / uPx + 0.5, 0.0, 1.0) * clamp((L2 - al) / uPx + 0.5, 0.0, 1.0);
+      vec3 base = vec3(0.10, 0.36, 0.38);
+      if (al < 0.0035) base = vec3(0.16, 0.16, 0.18);
+      else if (al < L1) base = vec3(0.80, 0.62, 0.40);
+      else if (al > L2 - 0.014 && al < L2 - 0.005) base = vec3(0.82, 0.64, 0.24);
+      float cs = clamp(ac / max(hwA, 1e-4), -1.0, 1.0);
+      vec2 toF = normalize(fc - tip);
+      float lamP = 0.30 + 0.70 * clamp(0.55 * sqrt(1.0 - cs * cs) + 0.65 * cs * dot(toF, pr), 0.0, 1.0);
+      vec3 pc3 = base * (AMB * 1.4 + FIRE * uFl.z * (0.22 + 1.3 * lamP)) + vec3(1.0, 0.82, 0.50) * 0.45 * exp(-al / 0.018);
+      col = mix(col, pc3, pc * en);
+    }
+    float rq = dot(q, q);
+    col += vec3(1.0, 0.80, 0.46) * en * (0.85 * exp(-rq / 0.00010) + 0.16 * exp(-rq / 0.0014));
   }
   // The cup: glazed stoneware, speckled, with an unglazed foot and a handle away from the flame. Lit from behind and to
   // the left, so its left side glows, a glaze highlight runs down it, and the desk pool bounces warmth onto its base.
@@ -1140,18 +1258,25 @@ void main() {
     vec3 lb = vec3(0.50, 0.37, 0.15) * (AMB + FIRE * uFl.z * (0.30 + 0.30 * max(lp.y / le, 0.0)));
     col = mix(col, lb + FIRE * uFl.z * 0.20 * exp(-pow((lp.y / le - 0.8) / 0.2, 2.0)), lcov);
   }
-  if (hd2 < 1.0 + uPx / hry) {
-    float cov2 = clamp((1.0 - hd2) * hry / uPx + 0.5, 0.0, 1.0);
+  // WR-1873 (study audit Dec 2: "the saucer rim shows stair-step edges"): the coverage was (1 - hd) * hry / px, the distance in y only, so
+  // along the ellipse's ends (where its edge runs up and down) a pixel's coverage jumped over a quarter of a pixel's width: stair steps. Now
+  // the signed distance is (1 - hd) / |grad hd|, the same in every direction, and the band is drawn from a pixel inside the top's edge.
+  float gw2 = length(hs2 / vec2(hr, hry)) / max(hd2, 1e-4);
+  float gw1 = length(hs / vec2(hr, hry)) / max(hd, 1e-4);
+  if (hd2 < 1.0 + 2.0 * uPx * gw2) {
+    float cov2 = clamp((1.0 - hd2) / gw2 / uPx + 0.5, 0.0, 1.0);
     vec3 brass = vec3(0.46, 0.33, 0.13);
-    if (hd >= 1.0 && p.y < hcn.y) {
+    if (hd >= 1.0 - 1.5 * uPx * gw1 && p.y < hcn.y) {
       // the saucer's edge below the rim: a band of brass, bright where it turns to the flame, dark under the lip
       float k = clamp((hcn.y - p.y) / hth, 0.0, 1.0);
       float sideLit = 0.55 + 0.45 * (1.0 - abs(hs.x));
       col = mix(col, brass * (AMB * 1.1 + FIRE * uFl.z * (0.10 + 0.22 * sideLit * (1.0 - 0.6 * k))) * (0.55 + 0.45 * (1.0 - k)), cov2);
     }
-    if (hd < 1.0 + uPx / hry) {
-      float cov1 = clamp((1.0 - hd) * hry / uPx + 0.5, 0.0, 1.0);
-      float pat = smoothstep(0.35, 0.75, noise(p * vec2(160.0, 420.0)) * 0.7 + 0.3 * noise(p * 1100.0));
+    if (hd < 1.0 + 2.0 * uPx * gw1) {
+      float cov1 = clamp((1.0 - hd) / gw1 / uPx + 0.5, 0.0, 1.0);
+      // WR-1873: the dotted pattern read as dirt (hard 160 x 420 cells): now long, soft brush marks and only a trace of fine grain, so the
+      // brass reads as worn and polished.
+      float pat = smoothstep(0.30, 0.80, 0.55 * noise(p * vec2(34.0, 120.0)) + 0.35 * noise(p * vec2(15.0, 52.0)) + 0.10 * noise(p * 700.0)) * 0.55;
       float lip = smoothstep(0.80, 0.90, hd) * (1.0 - smoothstep(0.96, 1.0, hd));              // the raised rim
       float well = 1.0 - smoothstep(0.74, 0.84, hd);                                             // the shallow well
       vec3 b = mix(vec3(0.46, 0.33, 0.13), vec3(0.20, 0.155, 0.09), 0.65 * pat * (1.0 - lip));
@@ -1160,7 +1285,8 @@ void main() {
       vec3 top = b * (AMB * 1.3 + FIRE * uFl.z * (0.20 + 0.9 * near)) * (0.75 + 0.35 * well);
       top += FIRE * uFl.z * 0.32 * lip * (0.5 + 0.5 * smoothstep(-0.2, 0.9, hs.y)) * (0.6 + 0.4 * noise(p * vec2(600.0, 90.0)));   // the rim catches the light, most on its far arc
       // the pillar stands in its own wax: a ring of cream wax with a rounded edge and a soft glow
-      vec2 wq = (p - vec2(uCandle.x, uCandle.y + 0.001)) / vec2(cr * 1.34, cr * 0.34);
+      // WR-1868: the pool grows as the candle burns down (uMelt.y 0 at the start .. 1): the wax that left the pillar lies round its foot.
+      vec2 wq = (p - vec2(uCandle.x, uCandle.y + 0.001)) / vec2(cr * (1.15 + 0.31 * uMelt.y), cr * (0.30 + 0.08 * uMelt.y));
       float wl = length(wq) + 0.10 * (noise(wq * 3.0 + 4.0) - 0.5);
       float wax = 1.0 - smoothstep(0.92, 1.0, wl);
       vec3 wc = vec3(0.90, 0.80, 0.62) * (AMB * 1.1 + FIRE * uFl.z * (0.35 + 0.8 * near)) * (0.75 + 0.35 * smoothstep(1.0, 0.45, wl));
@@ -1223,7 +1349,10 @@ void main() {
   // The baked pillar (QD 2026-11-03 fix 1, props/pillar_*.png): body, drip and the top with its pool come from the sprite;
   // light carried through the wax is added by height below the rim, the pool face glows from within. Wick and flame follow.
   if (uSprites > 0.5) {
-    vec2 pq2 = (p - uPillarS.xy) / uPillarS.z + 0.5;
+    // WR-1868: the burn. The unburnt top (the rim, the pool and the wick: the sprite rows within 0.03 of the rim) is drawn uMelt.x lower;
+    // the body below keeps its own rows, so the old drip is cut off by the new rim as the candle burns down past it.
+    float ysrc = p.y + (p.y > rim - 0.030 ? uMelt.x : 0.0);
+    vec2 pq2 = (vec2(p.x, ysrc) - uPillarS.xy) / uPillarS.z + 0.5;
     if (pq2.x > 0.0 && pq2.x < 1.0 && pq2.y > 0.0 && pq2.y < 1.0) {
       vec4 c4 = texture2D(uPillarC, pq2);
       vec3 n = normalize(texture2D(uPillarN, pq2).rgb * 2.0 - 1.0);
@@ -1231,10 +1360,43 @@ void main() {
       float topF = smoothstep(0.55, 0.85, n.y);                 // the pool face looks up at the flame
       float lean = clamp(1.0 + 2.5 * uFl.w / cr * n.x, 0.4, 2.2);
       float dr = max(rim - p.y, 0.0);
-      vec3 wc = c4.rgb * AMB * (0.55 + 0.45 * side) + c4.rgb * wallLight(vec2(p.x, rim)) * 0.12 * side;
+      vec3 wc = c4.rgb * AMB * 0.62 * (0.55 + 0.45 * side) + c4.rgb * wallLight(vec2(p.x, rim)) * 0.12 * side;   // WR-1873: less cool ambient, the warmth comes from inside
       wc += vec3(1.0, 0.55, 0.22) * uFl.z * 0.85 * exp(-dr / 0.022) * lean * (0.6 + 0.4 * side);
       wc += c4.rgb * vec3(1.0, 0.60, 0.30) * uFl.z * (0.55 * exp(-dr / 0.09) + 0.12) * (0.5 + 0.5 * side);   // the whole body glows warm, brightest at the rim
       wc += vec3(1.0, 0.62, 0.30) * uFl.z * 0.30 * exp(-dr / 0.005) * (0.4 + 0.6 * side);
+      // WR-1873 (study audit Dec 2: "the candle body is darker than the wall behind it"; the wax is 1-3 cm from the flame, so it should
+      // be the brightest surface after the flame): wax is translucent, so the flame lights it from inside. Light reaches a point of the
+      // front face by its distance to the flame's centre (inverse square, the same fall-off as the desk), warm and strongest on thin wax:
+      // the silhouette edges (side -> 0) and the top few centimetres. The window side keeps a dim cool fill so the form turns.
+      vec3 lw = vec3(fc.x - p.x, fc.y - p.y, -cr * side);
+      float trans = ${gf(WAX_TRANS)} / (dot(lw, lw) + 0.0030);
+      wc += c4.rgb * vec3(1.0, 0.64, 0.34) * uFl.z * (trans * (0.65 + 1.1 * pow(1.0 - side, 1.5)) + 0.05);
+      wc += c4.rgb * vec3(0.20, 0.28, 0.46) * 0.16 * smoothstep(0.1, 0.9, -n.x) * (1.0 - 0.7 * exp(-dr / 0.05));
+      // WR-1868: the drips that have run down the pillar since the start (candle.js dripsAt): a ridge of wax from its start at the lip
+      // down to a bead; liquid ones shine and glow, set ones are plain cream. The rim cuts them off as it burns past.
+      for (int i = 0; i < ${DRIPS.MAX}; i++) {
+        vec4 dd = uDr[i];
+        // a drip leaves the pool over the lip: its top is the front edge of the rim's ellipse at its x (0.0215 below the rim at the middle)
+        float lipY = 0.0215 * sqrt(max(1.0 - dd.x * dd.x, 0.0));
+        if (dd.w > 0.0 && p.y < rim - lipY + 0.002) {
+          float top = rim + uMelt.x - dd.z - lipY, ww = dd.w, yF = top - dd.y;
+          float tt = clamp((top - p.y) / max(dd.y, 1e-4), 0.0, 1.0);
+          float dcx = uCandle.x + dd.x * cr + 0.0014 * sin(tt * 5.0 + dd.x * 9.0) * tt;
+          float dw2 = ww * (1.0 - 0.30 * tt);
+          vec2 bd2 = vec2(p.x - dcx, p.y - yF) / (1.55 * ww);
+          float rn = p.y > yF ? abs(p.x - dcx) / dw2 : 9.0;
+          float dm2 = min(rn, length(bd2));
+          float dcov2 = clamp((1.0 - dm2) * dw2 / uPx + 0.5, 0.0, 1.0) * step(p.y, top + uPx);
+          if (dcov2 > 0.0) {
+            float du2 = clamp(rn < length(bd2) ? (p.x - dcx) / dw2 : bd2.x / max(length(bd2), 1e-4), -1.0, 1.0);
+            float dh2 = sqrt(max(1.0 - dm2 * dm2, 0.0));
+            vec3 dcl = wc * (1.10 + 0.26 * du2) * (0.84 + 0.16 * smoothstep(-0.95, -0.55, du2));
+            dcl += vec3(1.0, 0.86, 0.66) * uFl.z * 0.22 * dh2 * exp(-pow((du2 - 0.40) / 0.22, 2.0)) * (1.0 + 0.8 * (1.0 - uDrS[i]));
+            dcl += vec3(1.0, 0.55, 0.22) * uFl.z * 0.18 * (1.0 - uDrS[i]) * dh2;   // still liquid: it glows from within
+            wc = mix(wc, dcl, dcov2);
+          }
+        }
+      }
       vec3 poolc = c4.rgb * vec3(1.0, 0.55, 0.22) * uFl.z * 1.1;
       vec3 sh = normalize(vec3(fc.x - p.x, fc.y - p.y, 0.15));
       poolc += vec3(1.0, 0.90, 0.70) * 0.9 * uFl.z * pow(max(dot(n, normalize(sh + vec3(0.0, 0.0, 1.0))), 0.0), 60.0);
@@ -1342,6 +1504,9 @@ const grain = rng('candlelit-study-grain');
 const insts = new Float32Array(sim.maxPrims * FLOATS_PER_INSTANCE);
 const moteW = new Float32Array(4 * MOTES.LAYERS), moteE = new Float32Array(4 * MOTES.LAYERS);
 const steamX = new Float32Array(STEAM.STRANDS * STEAM.N), steamD = new Float32Array(STEAM.STRANDS * 4);
+const dripV = new Float32Array(4 * DRIPS.MAX), dripS = new Float32Array(DRIPS.MAX);   // WR-1868 uniforms
+const leafX = new Float32Array(16), leafZ = new Float32Array(16);                      // WR-1869 leaf cross section (4 vec4 each)
+const REDUCED = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;   // WR-1869: no flying leaf, the pages swap under a slow dip
 let last = candle.at(0);
 let mapDrawn = false;   // whether the last composite draw used the photographic map (loaded is not yet drawn)
 window.WA_STUDY = { candle, layout, stats: () => sim.stats(), instanced: null };
@@ -1486,15 +1651,38 @@ run({
         gl.uniform1f(pComp.loc('uWinAspect'), wa);
         gl.uniform1f(pComp.loc('uSpring'), L.win.spring);
         gl.uniform1f(pComp.loc('uDesk'), L.desk);
-        gl.uniform1f(pComp.loc('uShadowR'), L.deskShadowR);
+        // WR-1868: the burn. The rim and the flame drop together (the flame stays at the wick); the shadow on the desk shrinks with them.
+        const drop = meltDrop(f.t);
+        gl.uniform1f(pComp.loc('uShadowR'), deskShadowR(L, drop));
         gl.uniform1f(pComp.loc('uGrain'), grain.next());
         gl.uniform1f(pComp.loc('uRoom'), room);
         gl.uniform1f(pComp.loc('uPx'), 1 / Hh);
         gl.uniform4f(pComp.loc('uWin'), L.win.x0, L.win.sill, L.win.x1, L.win.top);
-        gl.uniform4f(pComp.loc('uCandle'), L.candle.x, L.candle.base, L.candle.top, L.candle.r);
+        gl.uniform4f(pComp.loc('uCandle'), L.candle.x, L.candle.base, L.candle.top - drop, L.candle.r);
         // len stretches the flame and thins it (volume roughly kept).
         const fh = L.flame.h * last.len, fw = 0.5 * L.flame.w / Math.sqrt(last.len);
-        gl.uniform4f(pComp.loc('uFlame'), L.flame.base, fh, fw, L.flame.base + 0.4 * fh);
+        gl.uniform4f(pComp.loc('uFlame'), L.flame.base - drop, fh, fw, L.flame.base - drop + 0.4 * fh);
+        gl.uniform4f(pComp.loc('uMelt'), drop, poolAt(f.t), 0, 0);
+        const dr = dripsAt(candle.key, f.t);
+        for (let i = 0; i < DRIPS.MAX; i++) {
+          const d = dr[i] || { nx: 0, len: 0, drop: 0, w: 0, solid: 1 };
+          dripV.set([d.nx, d.len, d.drop, d.w], 4 * i); dripS[i] = d.solid;
+        }
+        gl.uniform4fv(pComp.loc('uDr'), dripV);
+        gl.uniform1fv(pComp.loc('uDrS'), dripS);
+        // WR-1869: the open book's clock (candle.js studyAt): the pencil's marks, the turning leaf, the pencil itself.
+        const bk = studyAt(candle.key, f.t, REDUCED);
+        gl.uniform4f(pComp.loc('uPage'), bk.seedLb, bk.seedRb, bk.written, bk.penT);
+        gl.uniform4f(pComp.loc('uPage2'), bk.Tl, bk.fade, bk.seedLeafF, bk.seedLeafB);
+        gl.uniform4f(pComp.loc('uLeafT'), bk.turning ? 1 : 0, bk.e, 0, 0);
+        if (bk.turning) {
+          const lf = leafPoly(bk.e, L.tent.hw, L.tent.h);
+          for (let i = 0; i < 16; i++) { leafX[i] = lf.xs[i]; leafZ[i] = lf.zs[i]; }
+          gl.uniform4fv(pComp.loc('uLx'), leafX);
+          gl.uniform4fv(pComp.loc('uLz'), leafZ);
+        }
+        const pp = penPoint(bk.pen, L.tent);
+        gl.uniform4f(pComp.loc('uPen'), pp.x, pp.y, bk.pen.on, bk.pen.lift);
         gl.uniform4f(pComp.loc('uFl'), last.tipX * SCALE, last.len, last.bright, last.waxX * SCALE);
         gl.uniform2f(pComp.loc('uFl2'), last.curl * SCALE, last.wide);
         gl.uniform4f(pComp.loc('uBooks'), L.books.x0, L.books.y0, L.books.x1, L.books.y1);

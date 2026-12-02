@@ -8,8 +8,8 @@
 // Every value is a random-access function of the time t (a JS double): value noise whose lattice values hash (seed,
 // channel, integer index) with all 53 bits of the index, the same hash as fireplace/flicker.js, so nothing wraps or
 // repeats within any play time and ?t0= needs no replay.
-// The candle is a pillar (70 mm): it burns down about 1-2 mm an hour, under a pixel per 20 minutes here, so it is drawn
-// at a fixed height (a taper would visibly shorten in a long play).
+// WR-1868 (owner Dec 2: "can we make it melt slowly?"): the pillar burns down by MELT (burnedM below): about 3 mm the first hour,
+// 21 mm after nine, the rim and the flame lower together, a wax pool grows and drips run (dripsAt). Layout values stay the unburnt ones.
 // Units: metres for the flame, pane units (canvas height = 1, x in [0, aspect], y up) for the layout; SCALE converts.
 
 const TWO32 = 4294967296;
@@ -304,8 +304,138 @@ export function studyRain(winH, px) {
 }
 
 // Radius (pane units, measured on the desk) of the pillar's shadow around its base, from the flame centre at len = 1.
-export function deskShadowR(L) {
-  const hc = L.flame.base + 0.4 * L.flame.h - L.candle.base;     // flame centre above the desk
-  const hr = L.candle.top - L.candle.base;                        // rim above the desk
+// drop: how far the burn has lowered the rim and the flame (pane units, meltDrop): both heights fall by it, so the shadow shrinks.
+export function deskShadowR(L, drop = 0) {
+  const hc = L.flame.base + 0.4 * L.flame.h - L.candle.base - drop;     // flame centre above the desk
+  const hr = L.candle.top - L.candle.base - drop;                        // rim above the desk
   return L.candle.r * hc / (hc - hr);
+}
+
+// WR-1868 (owner Dec 2: "can we make [the candle] melt slowly?"): the pillar burns down and the flame stays at the wick. The burnt
+// length is ONE smooth, strictly increasing function of the time (a JS double): MAX_M * (1 - exp(-t / TAU_S)). It starts at about
+// 3 mm an hour (a 7 cm pillar in still air) and slows as the wick sinks into the cup it has made, so a long play never ends the
+// candle and never resets: 8.5 mm at 3 h, 15.4 at 6 h, 20.9 at 9 h, 22.5 at 10 h. Nothing in it wraps (no phase, no period).
+export const MELT = { MAX_M: 0.044, TAU_S: 14 * 3600 };
+export function burnedM(t) {
+  if (!Number.isFinite(t) || t < 0) t = 0;
+  return MELT.MAX_M * (1 - Math.exp(-t / MELT.TAU_S));
+}
+// How far the rim and the flame have dropped, in pane units.
+export function meltDrop(t) { return burnedM(t) * SCALE; }
+// The wax pool in the saucer round the base: 0 at the start, towards 1 as the candle gives up its wax (share of MAX_M).
+export function poolAt(t) { return burnedM(t) / MELT.MAX_M; }
+
+// A drip: a slot of SLOT_S seconds holds one with probability P, starting at a hashed time inside the slot (all 53 bits of the
+// slot index in the hash, so the start times do not repeat and nothing wraps; random access, ?t0= needs no replay). It runs down
+// the pillar's front face for RUN_S (decelerating), then sets (solid 0 -> 1 over SOLID_S). It stays on the pillar as a ridge until
+// the rim has burnt down to its foot. nx: across the front face (-1 left edge .. +1 right), len: how far it has run (pane units),
+// drop: how far the rim had dropped when it started (its top hangs that far below the unburnt rim), w: half width (pane units).
+// A set ridge is warmed and sinks back into the body between LIFE_S - FADE_S and LIFE_S after its start (its width goes to 0).
+export const DRIPS = { SLOT_S: 900, P: 0.5, RUN_MIN_S: 150, RUN_MAX_S: 420, LEN_MIN_M: 0.012, LEN_MAX_M: 0.026, NX: 0.78,
+  W_MIN: 0.0026, W_MAX: 0.0042, SOLID_S: 90, LIFE_S: 3.5 * 3600, FADE_S: 3600, BACK: 14, MAX: 6 };
+export function dripIn(key, s) {
+  if (s < 0 || h01(key, 100, s) >= DRIPS.P) return null;
+  const r = (ch) => h01(key, ch, s);
+  return {
+    t0: (s + r(101)) * DRIPS.SLOT_S,
+    run: DRIPS.RUN_MIN_S + (DRIPS.RUN_MAX_S - DRIPS.RUN_MIN_S) * r(102),
+    lenM: DRIPS.LEN_MIN_M + (DRIPS.LEN_MAX_M - DRIPS.LEN_MIN_M) * r(103),
+    nx: DRIPS.NX * (2 * r(104) - 1),
+    w: DRIPS.W_MIN + (DRIPS.W_MAX - DRIPS.W_MIN) * r(105),
+  };
+}
+const sstep = (a, b, x) => { const u = Math.min(Math.max((x - a) / (b - a), 0), 1); return u * u * (3 - 2 * u); };
+// The drips on the pillar at time t, newest first (at most DRIPS.MAX): started, and their foot is still above the rim.
+export function dripsAt(key, t) {
+  if (!Number.isFinite(t) || t < 0) t = 0;
+  const s1 = Math.floor(t / DRIPS.SLOT_S), burnNow = meltDrop(t), out = [];
+  for (let s = s1; s >= 0 && s > s1 - DRIPS.BACK && out.length < DRIPS.MAX; s--) {
+    const d = dripIn(key, s);
+    if (!d || d.t0 > t) continue;
+    const age = t - d.t0, u = Math.min(age / d.run, 1), len = d.lenM * SCALE * (1 - (1 - u) ** 2.2), drop = meltDrop(d.t0);
+    if (drop + len < burnNow) continue;               // the rim has burnt down past its foot: it is gone
+    const sink = 1 - sstep(DRIPS.LIFE_S - DRIPS.FADE_S, DRIPS.LIFE_S, age);
+    if (sink <= 0) continue;
+    out.push({ nx: d.nx, len, drop, w: d.w * sink, solid: sstep(d.run, d.run + DRIPS.SOLID_S, age), age });
+  }
+  return out;
+}
+
+// WR-1869 (owner Dec 2: "a magical pencil write into the book and then pages are moving to the next"). The open book is drawn
+// by the shader (scene.js); this is its clock. Time is cut into slots of SLOT_S seconds. In every slot: a small glowing pencil
+// appears above the right page (APPEAR_S), writes LINES lines of marks left to right (no letters: strokes in word-like groups),
+// fades (FADE_S), and after a pause the right leaf turns over the fold onto the left page (TURN_S, slow, with its free edge
+// trailing). Start, writing time, pause and turn time are hashed per slot (all 53 bits of the slot index), so the turns fall at
+// irregular times and no two slots are alike; the marks' seeds are hashed too, so no page repeats. The leaf's back becomes the
+// next left page, so the book is continuous across slots. Everything is a function of t: nothing is stored, nothing wraps.
+export const STUDY = { SLOT_S: 360, LINES: 5, W0: [25, 95], WR: [30, 55], FADE_S: 5, APPEAR_S: 3, HOLD: [10, 40], TURN: [7, 10],
+  RET: 0.2, GLOW_S: 5, ROW0: 0.84, ROW_STEP: 0.135, U0: 0.14, U_SPAN: 0.72 };
+// The page geometry the shader draws (scene.js: tcb, inset). Kept here so the pencil and the leaf use the same numbers.
+export const LEAF = { N: 15, TCB: 0.0065, INSET: 0.035, BEND: 0.55 };
+// Page height above the cover board at s (0 fold .. 1 fore-edge), side -1 left / +1 right, v 0..1 front to back (scene.js pageZ).
+export function pageZ(s, side, v, pb) {
+  const g = (0.22 + 0.78 * sstep(0, 0.42, s) - 0.20 * sstep(0.45, 0.97, s)) * (side < 0 ? 1.06 : 0.92);
+  const curl = side > 0 ? 0.32 * sstep(0.80, 1.0, s) * (1 - sstep(0, 0.5, v)) : 0;
+  const rip = 0.012 * Math.sin(v * 7 + s * 4) * sstep(0.1, 0.5, s);
+  return pb * (g + curl + rip);
+}
+function studyIn(key, s) {
+  const r = (ch) => h01(key, ch, s), lerp = (a, b, x) => a + (b - a) * x;
+  const w0 = lerp(STUDY.W0[0], STUDY.W0[1], r(120)), wd = lerp(STUDY.WR[0], STUDY.WR[1], r(121));
+  const tt0 = w0 + wd + STUDY.FADE_S + lerp(STUDY.HOLD[0], STUDY.HOLD[1], r(122));
+  return { w0, w1: w0 + wd, tt0, tt1: tt0 + lerp(STUDY.TURN[0], STUDY.TURN[1], r(123)),
+    seedLb: s === 0 ? h01(key, 112, 0) : h01(key, 111, s - 1), seedRb: r(113), seedBack: r(111), seedNextR: h01(key, 113, s + 1) };
+}
+// The book and the pencil at time t. reduced: prefers-reduced-motion: no leaf flies; the pages swap under a slow dip (fade 1 -> 0 -> 1).
+// Page marks: written = lines done (0..LINES, the pen's line plus its fraction), penT = seconds since the pen began (for the glow of
+// fresh strokes), Tl = seconds a line takes. Pen: on 0..1 (appear / fade), line (float row), u (0..1 along it), lift (pane units).
+export function studyAt(key, t, reduced = false) {
+  if (!Number.isFinite(t) || t < 0) t = 0;
+  const s = Math.floor(t / STUDY.SLOT_S), lt = t - s * STUDY.SLOT_S, ev = studyIn(key, s), N = STUDY.LINES;
+  const wd = ev.w1 - ev.w0, Tl = wd / N, x = Math.min(Math.max((lt - ev.w0) / Tl, 0), N);
+  const i = Math.min(Math.floor(x), N - 1), uf = x - i;
+  let along, line = i, written = lt < ev.w0 ? 0 : N;
+  if (lt >= ev.w0 && lt < ev.w1) {
+    if (uf < 1 - STUDY.RET) { along = uf / (1 - STUDY.RET); written = i + along; }
+    else { const r = sstep(0, 1, (uf - (1 - STUDY.RET)) / STUDY.RET); written = i + 1; along = i < N - 1 ? 1 - r : 1; line = i < N - 1 ? i + r : i; }
+  } else { along = lt < ev.w0 ? 0 : 1; line = lt < ev.w0 ? 0 : N - 1; }
+  const on = sstep(ev.w0 - STUDY.APPEAR_S, ev.w0, lt) * (1 - sstep(ev.w1, ev.w1 + STUDY.FADE_S, lt));
+  const lift = (1 - sstep(ev.w0 - STUDY.APPEAR_S, ev.w0, lt)) * 0.04 + sstep(ev.w1, ev.w1 + STUDY.FADE_S, lt) * 0.05;
+  const o = { slot: s, lt, Tl, penT: lt - ev.w0, written, fade: 1, turning: false, e: 0, seedLb: ev.seedLb, seedRb: ev.seedRb, seedLeafF: 0, seedLeafB: 0,
+    pen: { on, line, u: along, lift } };
+  if (lt >= ev.tt1) { o.seedLb = ev.seedBack; o.seedRb = ev.seedNextR; o.written = 0; o.penT = lt - ev.w0; }
+  else if (lt >= ev.tt0) {
+    const tau = (lt - ev.tt0) / (ev.tt1 - ev.tt0);
+    if (reduced) {
+      o.fade = (2 * tau - 1) ** 2;
+      if (tau >= 0.5) { o.seedLb = ev.seedBack; o.seedRb = ev.seedNextR; o.written = 0; }
+    } else {
+      o.turning = true; o.e = tau * tau * tau * (tau * (6 * tau - 15) + 10);
+      o.seedLeafF = ev.seedRb; o.seedLeafB = ev.seedBack; o.seedRb = ev.seedNextR; o.written = 0;
+    }
+  }
+  return o;
+}
+// The leaf's cross section at eased turn e (0 flat on the right page, 1 flat on the left), hw the page half width, pb the page block
+// crest height: 16 points (x from the fold, z above the desk line incl. the board), the leaf as an inextensible sheet whose tangent
+// turns from the right page's slope to the left's, with the free edge trailing (LEAF.BEND). e = 0 and e = 1 lie on the pages.
+export function leafPoly(e, hw, pb) {
+  const N = LEAF.N, lerp = (a, b, x) => a + (b - a) * x, v = 0.5;
+  const slope = (side, s) => { const a = Math.max(s - 0.01, 0), b = Math.min(s + 0.01, 1); return (pageZ(b, side, v, pb) - pageZ(a, side, v, pb)) / ((b - a) * hw); };
+  const xs = [0], zs = [LEAF.TCB + lerp(pageZ(0, 1, v, pb), pageZ(0, -1, v, pb), e)];
+  for (let k = 0; k < N; k++) {
+    const s = (k + 0.5) / N, phR = Math.atan(slope(1, s)), phL = Math.PI - Math.atan(slope(-1, s));
+    const ph = (1 - e) * phR + e * phL - LEAF.BEND * Math.sin(Math.PI * e) * s;
+    const len = hw / N / Math.cos(phR);
+    xs.push(xs[k] + len * Math.cos(ph)); zs.push(zs[k] + len * Math.sin(ph));
+  }
+  const wc = e ** 8 + (1 - e) ** 8, xT = lerp(hw, -hw, e), zT = LEAF.TCB + lerp(pageZ(1, 1, v, pb), pageZ(1, -1, v, pb), e);
+  const dx = (xT - xs[N]) * wc, dz = (zT - zs[N]) * wc;
+  for (let k = 0; k <= N; k++) { xs[k] += dx * k / N; zs[k] += dz * k / N; }
+  return { xs, zs };
+}
+// Where the pen's tip touches the page (screen pane units), for a studyAt() state and a layout().tent.
+export function penPoint(pen, tent) {
+  const s = STUDY.U0 + STUDY.U_SPAN * pen.u, v = STUDY.ROW0 - STUDY.ROW_STEP * pen.line;
+  return { x: tent.x + tent.hw * s, y: tent.y0 + LEAF.TCB + pageZ(s, 1, v, tent.h) + v * tent.dd };
 }
