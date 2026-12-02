@@ -196,7 +196,7 @@ export function motesAt(key, t) {
 // rotated rectangle on the desk (x across, d away from the viewer, centre cx, cd, half sizes hx, hd, yaw in degrees, positive
 // = the right end further away) from height zb to zt, in pane units from the stack's left edge (layout().books.x0) and its
 // front edge on the desk (books.y0). Each upper book lies inside the footprint of the one below, so nothing overhangs and no
-// book floats (tools/study_books_test.mjs). spine: which end of the book carries the spine ('front' = the long edge towards
+// book floats (tools/study_look_test.mjs, tools/study_wr1865_pixels_test.mjs). spine: which end of the book carries the spine ('front' = the long edge towards
 // the viewer, 'left' = the short end on the left); the other faces show the page block between the boards.
 export const BOOK_DEPTH_K = 3;
 export const BOOKS = [
@@ -328,7 +328,8 @@ export function poolAt(t) { return burnedM(t) / MELT.MAX_M; }
 // A drip: a slot of SLOT_S seconds holds one with probability P, starting at a hashed time inside the slot (all 53 bits of the
 // slot index in the hash, so the start times do not repeat and nothing wraps; random access, ?t0= needs no replay). It runs down
 // the pillar's front face for RUN_S (decelerating), then sets (solid 0 -> 1 over SOLID_S). It stays on the pillar as a ridge until
-// the rim has burnt down to its foot. nx: across the front face (-1 left edge .. +1 right), len: how far it has run (pane units),
+// the rim has burnt down to its foot, or until LIFE_S after its start (it sinks back into the body over the last FADE_S);
+// BACK slots of SLOT_S are scanned, so BACK * SLOT_S must stay >= LIFE_S (14 * 900 s = 3.5 h). nx: across the front face (-1 left edge .. +1 right), len: how far it has run (pane units),
 // drop: how far the rim had dropped when it started (its top hangs that far below the unburnt rim), w: half width (pane units).
 // A set ridge is warmed and sinks back into the body between LIFE_S - FADE_S and LIFE_S after its start (its width goes to 0).
 export const DRIPS = { SLOT_S: 900, P: 0.5, RUN_MIN_S: 150, RUN_MAX_S: 420, LEN_MIN_M: 0.012, LEN_MAX_M: 0.026, NX: 0.78,

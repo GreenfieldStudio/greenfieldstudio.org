@@ -543,7 +543,7 @@ vec3 paperShade(float bs, float bside, float v, vec3 n, vec3 ldn, float nearB, v
 // (candle.js BOOKS), seen from a camera a little above it like the open book: screen y = height z + depth d / ${BOOK_DEPTH_K}. Each
 // pixel's ray runs in the plane x = const (z falls by 1 for every ${BOOK_DEPTH_K} of depth), meets each box's footprint (a rotated
 // rectangle) and its top plane, and the nearest hit wins: the top cover, the long front edge or an end, each with its own
-// shading and a contact shade where one book lies on the next. candle.js stackHit is the same test in JS (tools/study_books_test.mjs).
+// shading and a contact shade where one book lies on the next. candle.js stackHit is the same test in JS (tools/study_look_test.mjs).
 struct Bk { vec2 c; vec2 h; vec2 cs; float zb; float zt; float spine; };   // centre, half sizes, (cos, sin) of the yaw, z range, spine end (0 front, 3 left)
 Bk bkGet(int k) {
 ${BK_GLSL}
