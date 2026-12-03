@@ -49,12 +49,12 @@ export function mountNight(sound, { doc = document, win = window, nav = navigato
     return e;
   };
   const box = make('div', 'wa-sound-vol wa-modes wa-night', 'Sleep timer ');
-  box.style.flexWrap = 'wrap'; // four buttons and the words do not fit one line on a phone
+  box.style.flexWrap = 'wrap'; box.style.columnGap = '4px'; // on a very narrow phone a button may still go to a second line
   box.setAttribute('role', 'group');
   box.setAttribute('aria-label', 'Sleep timer');
   const choices = TIMES.map((m) => {
     const b = make('button', 'wa-btn', m ? `${m} min` : 'Off');
-    b.style.padding = '0 10px'; // Off stays on the first line at 390 px wide
+    b.style.cssText = 'padding:0 8px;min-width:44px;justify-content:center'; // Off stays on the first line at 360 px wide
     b.addEventListener('click', () => choose(m));
     box.appendChild(b);
     return b;
@@ -154,7 +154,7 @@ export function mountNight(sound, { doc = document, win = window, nav = navigato
     st.on = false; st.muted = true; stopped = false;
     btn.textContent = 'Sound on'; btn.setAttribute('aria-pressed', 'false'); say(ENDED);
     ctx.suspend().catch(() => {});
-    if (!shownForTimer) { shownForTimer = true; darken(SCREEN_S); }
+    if (!shownForTimer && !pagePaused()) { shownForTimer = true; darken(SCREEN_S); } // never over a page the visitor paused
     render();
   }
 
@@ -215,14 +215,15 @@ export function mountNight(sound, { doc = document, win = window, nav = navigato
   sound.night((parts) => {
     ({ st, btn, say } = parts);
     return {
-      // The button (or the space key) while stopped: resume inside this gesture, and nothing else.
+      // The button (or the space key). A closed context is never reused, whether the sound was on, off or ended by the
+      // timer. While stopped: resume inside this gesture, and nothing else.
       tap() {
-        if (!stopped) return false;
-        if (ctx.state === 'closed') { // it cannot be resumed: forget it, and the same tap starts a new one
+        if (ctx && ctx.state === 'closed') { // it cannot be resumed: forget it, and the same tap starts a new one
           dropEnd(); st.ctx = st.nodes = null; ctx = null; deadline = 0; st.on = false; stopped = false;
           btn.textContent = 'Sound on'; btn.setAttribute('aria-pressed', 'false'); // stays so if the new one fails to start
           return false;
         }
+        if (!stopped) return false;
         ctx.resume().catch(() => {}); // not awaited: it may never settle during a phone call
         return true;
       },
