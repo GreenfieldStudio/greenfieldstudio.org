@@ -131,3 +131,13 @@ Changed here only, to port back to web-ambient before the next take-in:
 - `candlelit-study/scene.js`: `window.WAFunnel?.mount(...)`. With `shared/funnel.js` blocked or lost, the top-level call threw,
   `run()` never ran and the loading words stayed for ever. Test: `tools/check-film-links.mjs`. `rain-window/scene.js` has the same
   unguarded call on `main` and is left as it is.
+
+# Page policy and comment wording, 2026-12-03 (WR-1906)
+
+Changed here only, to port back to web-ambient before the next take-in:
+
+- Comment wording (no code change) in `candlelit-study/candle.js`, `composer.js`, `hand.js`, `modes.js`, `piano.js`, `rain.js`,
+  `scene.js` (also inside shader source), `sound.js`, `rain-window/sound.js` and `shared/funnel.js`. A straight copy of those files
+  brings the old wording back; `tools/check-served-comments.mjs` (in `npm test`) then fails and names the lines.
+- The three live `index.html` files carry the site's Content-Security-Policy tag. After copying one from a package, run
+  `node tools/sync-csp.mjs`; `tools/check-csp.mjs` fails without the tag, and on inline scripts or inline event handlers.

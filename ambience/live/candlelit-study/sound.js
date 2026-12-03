@@ -37,7 +37,7 @@ export const SPUTTER_LO = 0.12, SPUTTER_HI = 0.45;
 // Rain level in the mix and the low-pass that darkens it (the window is further away than in rain-window).
 const RAIN_GAIN = 0.9, RAIN_LP = 6500;
 // Piano level: the whole piano signal times PIANO_GAIN, added after the rain's MASTER and softPeak, so it is never bent
-// and never moves with the rain's trim. PIANO_GAIN_OLD is what the owner agreed to on Dec 3 against the first study rain
+// and never moves with the rain's trim. PIANO_GAIN_OLD is the level settled on Dec 3 against the first study rain
 // (2.27 in the mix x its master 1.29); PIANO_TRIM_DB keeps the piano mode's distance below the rain mode now that the
 // rain mode is clip C. 600 s Chrome renders at the default volume: old rain -20.3, old piano -24.8 LUFS (4.5 under);
 // clip C -23.5, so the piano is -28.0 LUFS (STATUS.md, WR-1871).

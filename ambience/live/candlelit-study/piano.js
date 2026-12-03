@@ -1,5 +1,5 @@
-// Candlelit Study: the piano (WR-1871; round 3 after the owner's "notes are still sometimes too opponent"). Pure DSP, no
-// samples, no recordings: every note is a sum of damped sine modes (a port of sound-engine's PianoKernel, rated 5/5 on Oct 14),
+// Candlelit Study: the piano (WR-1871; round 3: no note may stand out too strongly against the others). Pure DSP, no
+// samples, no recordings: every note is a sum of damped sine modes (a port of sound-engine's PianoKernel),
 // played by composer.js (A1 to C6).
 //   level:  a note's gain comes from its A-weighted partial energy (A_COMP), so register does not decide loudness, and a
 //           note is never more than LEAD_DB (3 dB) over the recent note level (LEVELER.lead_db, 1 dB, is the master's own); the master has a look-ahead leveler (LEVELER) and a

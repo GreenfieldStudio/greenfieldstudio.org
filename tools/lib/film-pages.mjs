@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { esc, clock as clock0, matchEol } from './youtube.mjs';
 import { signupSection } from '../signup.mjs';
+import { applyCsp } from './csp.mjs';
 const clock = (s) => (s === 0 ? '0:00' : clock0(s));
 
 export const SITE_URL = 'https://greenfieldstudio.org';
@@ -330,7 +331,7 @@ ${more.map((o) => `          <a class="film" href="../${o.slug}/">
       </div>
     </section>` : '';
 
-  return `<!doctype html>
+  const page = `<!doctype html>
 ${MARK}
 <html lang="en">
 ${head({ title, desc, url, ogImage: `${SITE_URL}/assets/media/ambience/films/${f.id}-og.jpg`, ld })}
@@ -382,6 +383,7 @@ ${facts.map(([k, v]) => `            <dt>${k}</dt><dd>${esc(v)}</dd>`).join('\n'
 </body>
 </html>
 `;
+  return applyCsp(page, `ambience/${f.slug}/index.html`);
 }
 
 /** The part of a page that sync-chrome rewrites is masked, so a check compares only what this tool owns. */
