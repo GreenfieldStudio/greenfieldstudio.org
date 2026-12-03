@@ -1,5 +1,6 @@
 // Candlelit Study: the sleep timer, the sleep screen and honest phone playback (WR-1913). Loaded after the page by scene.js.
-//   timer:  30 / 45 / 60 min or off. Over the last FADE_S the sound falls evenly in dB to FLOOR_DB, then to zero. The fade is
+//   timer:  30 / 45 / 60 min or off; off on every visit until a time is tapped (owner, Dec 3), so nothing then fades, ends or
+//           blacks the screen by itself. Over the last FADE_S the sound falls evenly in dB to FLOOR_DB, then to zero. The fade is
 //           AudioParam automation on a gain after the limiter, so the audio thread runs it while the page is hidden or the
 //           phone is locked (page timers are throttled there); the end is a silent source's onended on the same clock. That
 //           event needs the page's script: while it is frozen the gain is silent but the context keeps running, and is
@@ -10,7 +11,7 @@
 //   phone:  while the sound should be on but the browser has stopped it, the button says so and one tap resumes.
 // `doc`, `win`, `nav` and `now` (ms) are injectable for tests.
 export const TIMES = [30, 45, 60, 0];
-export const DEFAULT_MIN = 45;
+export const DEFAULT_MIN = 0; // off
 export const FADE_S = 600;
 export const FLOOR_DB = -60;
 export const SCREEN_S = 4, SCREEN_TIMER_S = 300;
@@ -235,7 +236,7 @@ export function mountNight(sound, { doc = document, win = window, nav = navigato
     };
   });
   wire();
-  if (st.on && !st.starting && ctx) arm(); // the sound was switched on before this file arrived
+  if (min && st.on && !st.starting && ctx) arm(); // the sound was switched on before this file arrived
   render();
   win.setInterval(tick, 1000);
   doc.addEventListener('visibilitychange', () => { if (ctx) wake(); });
