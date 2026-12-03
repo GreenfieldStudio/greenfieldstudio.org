@@ -27,7 +27,7 @@ mountControls({ stage: document.getElementById('stage'), sound });
 mountMixer({ el: document.getElementById('sound'), sound, key: 'wa-mix-candlelit-study',
   layers: [{ id: 'rain', label: 'Rain' }, { id: 'wind', label: 'Wind', def: 0.5 }] });
 
-window.WAFunnel.mount(document.getElementById('card'), 'candlelit-study', { base: '../../', linksUrl: '../links.json' });
+window.WAFunnel?.mount(document.getElementById('card'), 'candlelit-study', { base: '../../', linksUrl: '../links.json' });
 
 const HIGHP = `#ifdef GL_FRAGMENT_PRECISION_HIGH
 precision highp float;

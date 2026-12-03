@@ -112,3 +112,11 @@ From web-ambient branch `claude/wr1898-study-rain-c` (PR https://github.com/Gree
 - Not taken: `shared/*` (the website's `mixer.js` already has the per-layer `def`). `rain-window/` is unchanged; the study no longer
   imports `rain-window/sound.js`.
 - Stored in the visitor's browser: still `wa-mix-candlelit-study` (slider levels, now `rain` and `wind`).
+
+# Merge-ready review, 2026-12-03 (WR-1552)
+
+Changed here only, to port back to web-ambient before the next take-in:
+
+- `candlelit-study/scene.js`: `window.WAFunnel?.mount(...)`. With `shared/funnel.js` blocked or lost, the top-level call threw,
+  `run()` never ran and the loading words stayed for ever. Test: `tools/check-film-links.mjs`. `rain-window/scene.js` has the same
+  unguarded call on `main` and is left as it is.
