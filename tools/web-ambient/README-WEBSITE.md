@@ -148,3 +148,4 @@ From web-ambient branch `claude/wr1913-study-sleep` (PR https://github.com/Green
   hook in `shared/audio.js` (the website's copy is newer: do not copy it from web-ambient).
 - Weight: `night.js` is requested after `load`; the study page measured 305 KB (phone) of 320 in `tools/audit.mjs`.
 - New for a visitor: a 45 minute sleep timer is chosen on every visit (not stored).
+- Not fixed here: the owner's report (Dec 3) that the piano stops on a locked Android phone. Cause not reproduced.
