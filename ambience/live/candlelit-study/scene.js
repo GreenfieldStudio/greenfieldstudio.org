@@ -25,7 +25,7 @@ const ROOM = { TAPS: [0, 0.075, 0.15, 0.225, 0.3], GAIN: 1.6, MIN: 0.85, MAX: 1.
 const sound = mountSound({ el: document.getElementById('sound'), worklet: 'sound.worklet.js', processor: 'wa-candlelit-study', seed: 'candlelit-study' });
 mountControls({ stage: document.getElementById('stage'), sound });
 mountMixer({ el: document.getElementById('sound'), sound, key: 'wa-mix-candlelit-study',
-  layers: [{ id: 'rain', label: 'Rain' }, { id: 'room', label: 'Room' }] });
+  layers: [{ id: 'rain', label: 'Rain' }, { id: 'wind', label: 'Wind', def: 0.5 }] });
 
 window.WAFunnel.mount(document.getElementById('card'), 'candlelit-study', { base: '../../', linksUrl: '../links.json' });
 

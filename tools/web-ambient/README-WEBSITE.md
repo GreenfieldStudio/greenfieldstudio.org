@@ -102,3 +102,13 @@ From web-ambient `c297013` (branch `claude/wr1893-golive`, PR https://github.com
 - Copied: `candlelit-study/candle.js`, `scene.js`, `hand.js`, `warm.js` (new) and `share.jpg`.
 - By hand: `candlelit-study/index.html` (static cover, loading words, noscript style) and `shared/core.js` (the `!st.shown` condition in
   `tick()`, the cover in `start()`, the context-restore line). The website's `core.js` is newer: do not copy that file.
+
+# Candlelit Study sound, 2026-12-03 (WR-1898, WR-1552)
+
+From web-ambient branch `claude/wr1898-study-rain-c` (PR https://github.com/GreenfieldStudio/web-ambient/pull/6), no new package.
+
+- Copied: `candlelit-study/rain.js` (new: the study's own rain voice, clip C of the owner's listening card), `sound.js`, `scene.js`
+  (mixer: Rain and Wind, the Room slider is gone). By hand: one phrase in `candlelit-study/drawn.md` (soft wind).
+- Not taken: `shared/*` (the website's `mixer.js` already has the per-layer `def`). `rain-window/` is unchanged; the study no longer
+  imports `rain-window/sound.js`.
+- Stored in the visitor's browser: still `wa-mix-candlelit-study` (slider levels, now `rain` and `wind`).

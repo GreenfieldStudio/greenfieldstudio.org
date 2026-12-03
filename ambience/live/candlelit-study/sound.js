@@ -1,7 +1,8 @@
 // Candlelit Study: sound. Pure DSP (no WebAudio), run by sound.worklet.js in the page and by
 // tools/audio_render.mjs --engine node. Nothing recorded, nothing looped; every layer is noise shaped live.
-//   rain:    rain on the arched window, the rain-window voice (patter, glass ticks, fat drops, soft wind) a little
-//            darker and further away, since the study's window is set in a deep reveal
+//   rain:    rain on the arched window, the study's own voice in ./rain.js (patter, glass ticks, fat and soft drops), a
+//            little darker and further away, since the study's window is set in a deep reveal
+//   wind:    soft low gusts behind the glass (the same file, on their own buffers)
 //   room:    a quiet room tone: low pink noise under 220 Hz with a slow level drift, the air of a still stone room
 //   sputter: now and then (one every SPUTTER_EVERY s on average, Poisson) the candle's soft sputter: a short hiss with
 //            two to five tiny crackles in it, quiet and close, a little left of centre where the candle stands
@@ -10,10 +11,23 @@
 // one sub-seed per layer, so a seed always sounds the same and two layers never share a stream.
 import { rng } from '../shared/prng.js';
 import { Pink, OnePole, Drift, BandPass } from '../shared/dsp.js';
-import { createVoice as createRain } from '../rain-window/sound.js';
+import { createRain } from './rain.js';
 
-// Overall trim: puts the 600 s render at about -22 LUFS at the default volume (audio.js DEFAULT_VOLUME 0.8).
-export const MASTER = 1.29;
+// Overall trim of the rain, wind and room tone: puts the page's own 600 s render (Chrome, through the limiter of
+// audio.js and its make-up gain of about 1.7 dB) at about -23.5 LUFS at the default volume (DEFAULT_VOLUME 0.8). The
+// Node render has no limiter and reads about 1.7 LU lower. At SPUTTER_MASTER this is clip C of Dec 3 2026 as it was made.
+export const MASTER = 2.55;
+// The sputter has its own trim (the study's first one), so raising the rain does not raise it.
+export const SPUTTER_MASTER = 1.29;
+// The loudest drops would reach full scale at this level (the page's limiter is too slow for a click of a few ms), so
+// the voice bends them itself: untouched up to PEAK_KNEE, never over PEAK_CEIL. Only rare drop peaks get there.
+export const PEAK_KNEE = 0.45, PEAK_CEIL = 0.75;
+export function softPeak(x) {
+  const a = Math.abs(x), span = PEAK_CEIL - PEAK_KNEE;
+  return a <= PEAK_KNEE ? x : Math.sign(x) * (PEAK_KNEE + span * Math.tanh((a - PEAK_KNEE) / span));
+}
+// Room tone level: clip C has it 12 dB under the first study mix.
+const ROOM_GAIN = 0.16 * Math.pow(10, -12 / 20);
 // Mean seconds between two sputters (rare by design: a 10 min listen hears about five).
 export const SPUTTER_EVERY = 120;
 // A sputter lasts SPUTTER_LO..SPUTTER_HI seconds.
@@ -23,25 +37,31 @@ const RAIN_GAIN = 0.9, RAIN_LP = 6500;
 const BLOCK = 4096;
 const CRACKLES = 5;
 
-// Mixer (W61): one gain per layer group, 0..1. 1 is today's mix, so the top of a slider is never louder than the default.
-//   rain: the window rain; room: room tone and the candle's sputters. Gains glide over ~50 ms (no zipper noise).
-export const MIX_LAYERS = ['rain', 'room'];
+// Mixer (W61, WR-1898): one slider per layer, 0..1. Room tone and sputter have no slider.
+//   rain: patter, body and all drops; the top of the slider (and the default) is clip C.
+//   wind: the gusts; the default, half way, is clip C and the top is 6 dB over it (gain = slider / MIX_DEFAULT.wind).
+// Gains glide over ~50 ms (no zipper noise).
+export const MIX_LAYERS = ['rain', 'wind'];
+export const MIX_DEFAULT = Object.freeze({ rain: 1, wind: 0.5 });
 export function clampMix(m) {
   const out = {};
-  for (const k of MIX_LAYERS) { const v = Number(m && m[k]); out[k] = Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 1; }
+  for (const k of MIX_LAYERS) { const v = Number(m && m[k]); out[k] = Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : MIX_DEFAULT[k]; }
   return out;
 }
+const gainsOf = (mix) => ({ rain: mix.rain / MIX_DEFAULT.rain, wind: mix.wind / MIX_DEFAULT.wind });
 
 export function createVoice(sampleRate, seed = 'candlelit-study', opts = {}) {
   const sr = sampleRate, R = (name) => rng(seed + ':' + name);
-  let target = clampMix(opts.mix);
-  let gRain = target.rain, gRoom = target.room;
+  let target = clampMix(opts.mix), want = gainsOf(target);
+  let gRain = want.rain, gWind = want.wind;
   const glide = 1 - Math.exp(-1 / (0.05 * sr));
 
-  // Rain: the rain-window voice on its own sub-seed, rendered a block ahead into scratch buffers.
+  // Rain and wind: ./rain.js on its own sub-seed, rendered a block ahead into scratch buffers.
   const rain = createRain(sr, seed + ':rain');
   const rainL = new Float32Array(BLOCK), rainR = new Float32Array(BLOCK);
+  const windL = new Float32Array(BLOCK), windR = new Float32Array(BLOCK);
   const rainLp = [new OnePole(sr, RAIN_LP), new OnePole(sr, RAIN_LP)];
+  const windLp = [new OnePole(sr, RAIN_LP), new OnePole(sr, RAIN_LP)];
   let rainAt = BLOCK;
 
   // Room tone.
@@ -57,7 +77,7 @@ export function createVoice(sampleRate, seed = 'candlelit-study', opts = {}) {
   // The first sputter comes after at least 30 s, so a short visit does not start with one.
   let untilSputter = Math.round((30 + gapS()) * sr);
   const sp = { on: false, n: 0, len: 0, gain: 0, l: 0, r: 0 };
-  let sputters = 0, crackles = 0, sputterPeak = 0;
+  let sputters = 0, crackles = 0, sputterPeak = 0, bent = 0;
 
   function startSputter() {
     sp.on = true; sp.n = 0; sp.len = Math.round(spR.range(SPUTTER_LO, SPUTTER_HI) * sr);
@@ -86,19 +106,20 @@ export function createVoice(sampleRate, seed = 'candlelit-study', opts = {}) {
     // Fills L and R (Float32Array or arrays) with n samples.
     render(Lo, Ro, count) {
       for (let i = 0; i < count; i++) {
-        if (rainAt >= BLOCK) { rain.render(rainL, rainR, BLOCK); rainAt = 0; }
-        if (gRain !== target.rain) gRain = Math.abs(target.rain - gRain) < 1e-6 ? target.rain : gRain + (target.rain - gRain) * glide;
-        if (gRoom !== target.room) gRoom = Math.abs(target.room - gRoom) < 1e-6 ? target.room : gRoom + (target.room - gRoom) * glide;
-        // Every layer is scaled after its filters (filter states never see the gain), and x * 1 is exact, so at 1/1 the
-        // output is sample-identical to the voice before the mixer.
-        let l = rainLp[0].lp(rainL[rainAt]) * RAIN_GAIN * gRain, r = rainLp[1].lp(rainR[rainAt]) * RAIN_GAIN * gRain;
+        if (rainAt >= BLOCK) { rain.render(rainL, rainR, windL, windR, BLOCK); rainAt = 0; }
+        if (gRain !== want.rain) gRain = Math.abs(want.rain - gRain) < 1e-6 ? want.rain : gRain + (want.rain - gRain) * glide;
+        if (gWind !== want.wind) gWind = Math.abs(want.wind - gWind) < 1e-6 ? want.wind : gWind + (want.wind - gWind) * glide;
+        // Every layer is scaled after its filters (filter states never see the gain).
+        let l = rainLp[0].lp(rainL[rainAt]) * RAIN_GAIN * gRain + windLp[0].lp(windL[rainAt]) * RAIN_GAIN * gWind;
+        let r = rainLp[1].lp(rainR[rainAt]) * RAIN_GAIN * gRain + windLp[1].lp(windR[rainAt]) * RAIN_GAIN * gWind;
         rainAt++; samples++;
 
         // Room tone (one source, nearly mono: it is the room, not a direction).
-        const room = roomHp.hp(roomLp[1].lp(roomLp[0].lp(pinkRoom.next()))) * 0.16 * roomLvl.next();
-        l += room * gRoom; r += room * gRoom;
+        const room = roomHp.hp(roomLp[1].lp(roomLp[0].lp(pinkRoom.next()))) * ROOM_GAIN * roomLvl.next();
+        l += room; r += room;
 
         // Sputter.
+        let spitL = 0, spitR = 0;
         if (!sp.on && --untilSputter <= 0) { startSputter(); if (trace) trace.sputterAt.push(samples / sr); }
         if (sp.on) {
           const k = sp.n, x = k / sp.len;
@@ -113,22 +134,27 @@ export function createVoice(sampleRate, seed = 'candlelit-study', opts = {}) {
               t.env *= t.mul; if (t.env < 1e-5) t.env = 0;
             }
           }
-          sputterPeak = Math.max(sputterPeak, Math.abs(y) * MASTER);
-          l += y * sp.l * gRoom; r += y * sp.r * gRoom;
+          sputterPeak = Math.max(sputterPeak, Math.abs(y) * SPUTTER_MASTER);
+          spitL = y * sp.l; spitR = y * sp.r;
           if (++sp.n >= sp.len) {
             sp.on = false;
             untilSputter = Math.max(Math.round(sr), Math.round(gapS() * sr));
           }
         }
 
-        Lo[i] = l * MASTER; Ro[i] = r * MASTER;
+        const outL = l * MASTER + spitL * SPUTTER_MASTER, outR = r * MASTER + spitR * SPUTTER_MASTER;
+        if (Math.abs(outL) > PEAK_KNEE) bent++;
+        if (Math.abs(outR) > PEAK_KNEE) bent++;
+        Lo[i] = softPeak(outL); Ro[i] = softPeak(outR);
       }
     },
-    setMix(m) { target = clampMix(Object.assign({}, target, m)); },
+    setMix(m) { target = clampMix(Object.assign({}, target, m)); want = gainsOf(target); },
     mix: () => ({ ...target }),
+    // The wind's gust level (0..1) in the block rendered ahead; for the tests.
+    gust: () => rain.gust(),
     trace,
     stats() {
-      return { sputters, crackles, sputterPeak, rain: rain.stats(), seconds: samples / sr };
+      return { sputters, crackles, sputterPeak, bent, rain: rain.stats(), seconds: samples / sr };
     },
   };
 }
