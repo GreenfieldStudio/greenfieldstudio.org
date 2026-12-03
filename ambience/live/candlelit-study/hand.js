@@ -7,8 +7,8 @@
 // joined by a Catmull-Rom spline (converted to cubic Beziers below), so the letters are smooth, slightly slanted pen paths.
 // Page raster, per texel: R ink coverage (the stroke's own width, with pressure), G the time the pen laid it within its line
 // (0..1), B the line (16 + 32 * index), A ink density. Reading it with a clock P (line + fraction) shows exactly what the pen has written.
-export const TEX = { W: 384, H: 232 };            // the text area of a page (a 2 x oversampled 192 x 116 px block at the live tier)
-export const PAGE = { U0: 0.09, U_SPAN: 0.82, V_TOP: 0.93, V_BOT: 0.07 };   // where the text area lies on a page (s along, v depth)
+import { TEX, PAGE, ATLAS } from './candle.js';   // WR-1893: loaded with the page there; this file only after it
+export { TEX, PAGE, ATLAS };
 export const INK = { WIDTH_PX: 3.4, TEX_PER_PX: 2.0, PRESS: [0.88, 1.15] };   // base stroke width (px at the live tier) and its pressure range
 
 const G = {
@@ -265,7 +265,6 @@ export function rasterPoem(L) {
 }
 
 // The atlas the shader samples: COLS x ROWS cells of TEX.W x TEX.H, the poem k in cell (k % COLS, floor(k / COLS)); row 0 is the top of the cell.
-export const ATLAS = { COLS: 2, ROWS: 4 };
 export function buildAtlas(rasters) {
   const w = TEX.W * ATLAS.COLS, h = TEX.H * ATLAS.ROWS, out = new Uint8Array(w * h * 4);
   rasters.forEach((r, k) => {

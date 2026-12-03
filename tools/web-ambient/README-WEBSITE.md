@@ -94,3 +94,11 @@ Package `web-ambient-2026-12-03` (scenes candlelit-study and rain-window), built
 - Not taken, as before: `shared/*` and the rest of `rain-window/`. `rain-window/drops.js` is unchanged by this update (its `dropPow`, `trailW`
   and `beads()` additions are already here; it keeps the WR-1272 fixes the package's copy lacks).
 - The plaster map is unchanged (sha256 `ab5c19465910d2dc8e2cf4c9b1643a2d0541259b1c1251346d2b57015cb75a1f`), same sources and licence as above.
+
+# Candlelit Study go-live fixes, 2026-12-03 (WR-1893, WR-1552)
+
+From web-ambient `c297013` (branch `claude/wr1893-golive`, PR https://github.com/GreenfieldStudio/web-ambient/pull/5), no new package.
+
+- Copied: `candlelit-study/candle.js`, `scene.js`, `hand.js`, `warm.js` (new) and `share.jpg`.
+- By hand: `candlelit-study/index.html` (static cover, loading words, noscript style) and `shared/core.js` (the `!st.shown` condition in
+  `tick()`, the cover in `start()`, the context-restore line). The website's `core.js` is newer: do not copy that file.

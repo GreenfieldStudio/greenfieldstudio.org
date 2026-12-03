@@ -19,10 +19,15 @@
 <style>
   .wa-stage { height: 70vh; min-height: 240px; }
   main { padding: var(--gutter); }
+  /* WR-1893: never a blank stage. The static cover stands until scene.js runs; then core.js's own cover says the same while it
+     is empty and alone (a failure message or the Start button replaces the words). */
+  .wa-poster-msg:empty:only-child { display: block; }
+  .wa-poster-msg:empty:only-child::before { content: "Lighting the candle. The first visit can take a little while."; }
 </style>
+<noscript><style>#first { display: none; }</style></noscript>
 </head>
 <body>
-<div class="wa-stage" id="stage"><canvas id="scene" aria-label="A candle burning on a wooden desk in front of an arched window with rain running down the glass at night"></canvas></div>
+<div class="wa-stage" id="stage"><canvas id="scene" aria-label="A candle burning on a wooden desk in front of an arched window with rain running down the glass at night"></canvas><div class="wa-poster" id="first"><p class="wa-poster-msg"></p></div></div>
 <main><div id="sound"></div><div id="card"></div>
 <noscript><p class="wa-noscript">This scene is drawn live by JavaScript, which is off in this browser. Turn it on to see the candle and the rain.</p>
 <aside class="wa-card" aria-label="Candlelit Study"><h2 class="wa-card-title">Candlelit Study</h2><p class="wa-card-text">A candle burning on a desk by a rainy window at night, with an open book, a cup of tea and a framed picture, drawn live in your browser by our own code. The plaster wall's grain comes from a CC0 plaster photograph (Poly Haven).</p><div class="wa-card-actions"><a class="wa-btn wa-btn-brass" href="https://www.youtube.com/@Greenfield.Ambience" rel="noopener">Films on the channel</a><a class="wa-btn" href="https://www.youtube.com/@Greenfield.Ambience?sub_confirmation=1" rel="noopener">Subscribe</a></div></aside></noscript></main>

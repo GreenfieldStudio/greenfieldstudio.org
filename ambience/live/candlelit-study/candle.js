@@ -12,7 +12,11 @@
 // 21 mm after nine, the rim and the flame lower together, a wax pool grows and drips run (dripsAt). Layout values stay the unburnt ones.
 // Units: metres for the flame, pane units (canvas height = 1, x in [0, aspect], y up) for the layout; SCALE converts.
 
-import { PAGE, TEX, ATLAS, layoutPoem, penAtTime } from './hand.js';
+// WR-1893: the page and atlas sizes live here (hand.js re-exports them) and hand.js itself is handed to setPoems, so the
+// font and the raster load after the page, not with it.
+export const TEX = { W: 384, H: 232 };            // the text area of a page (a 2 x oversampled 192 x 116 px block at the live tier)
+export const PAGE = { U0: 0.09, U_SPAN: 0.82, V_TOP: 0.93, V_BOT: 0.07 };   // where the text area lies on a page (s along, v depth)
+export const ATLAS = { COLS: 2, ROWS: 4 };        // the atlas the shader samples: COLS x ROWS cells of TEX.W x TEX.H
 
 const TWO32 = 4294967296;
 
@@ -255,12 +259,24 @@ export function stackHit(x, y) {
 // A pillar's flame burns just above its rim, so the pillar shades the desk around its own base: the shadow radius on
 // the desk is R * Hc / (Hc - H) with Hc the flame centre's height (deskShadowR); the light pool lies beyond it, and the
 // translucent wax adds a faint glow inside it. The shader uses the same geometry.
+// WR-1893, panes taller than wide: the view's widening and least width and the front row's line on the desk (below y = 0).
+// WIDEN leaves desk under the front row for the page's own buttons (Pause all, Fullscreen).
+export const TALL = { WIDEN: 1.35, MIN_ASPECT: 0.80, ROW: -0.17 };
+// WR-1893: the narrowest view the wide layout fits in (the cup and saucer end at 0.28 * view + 0.989). A squarer pane than this
+// shows this view and more desk below it.
+export const WIDE_FIT = 1.40;
 export function layout(aspect) {
-  const ww = Math.min(0.44, 0.62 * aspect);                 // window width
+  // WR-1893 (portrait): a tall pane showed neither the cup, the picture nor the book stack the page text names. There the view
+  // is widened (never narrower than TALL.MIN_ASPECT pane units) and reaches below the old foot, so the desk comes toward the
+  // viewer: the window narrows and moves left, the picture and shelf get the wall right of it, the stack and cup a front row.
+  const tall = aspect < 1;
+  const va = tall ? Math.max(aspect * TALL.WIDEN, TALL.MIN_ASPECT) : Math.max(aspect, WIDE_FIT);   // the view's width
+  const vh = va / aspect;                                                      // and height (square pixels)
+  const ww = tall ? 0.32 + 0.2 * (va - TALL.MIN_ASPECT) : Math.min(0.44, 0.62 * va);   // window width
   const r = ww / 2;                                         // arch radius
   // Window centre near the left third on wide screens: the fireplace's opening is centred, and a study framed the same
   // way read as the same picture (QD 2026-10-22, hero correlation 0.5 at 0.36).
-  const cx = aspect * (aspect < 1 ? 0.5 : 0.28);
+  const cx = va * (tall ? 0.225 : 0.28);
   const sill = 0.36, top = 0.94, spring = top - r;
   const desk = 0.27;                                        // back edge of the desk top (wall above)
   const cr = CANDLE.R * SCALE, ch = CANDLE.H * SCALE;
@@ -274,9 +290,11 @@ export function layout(aspect) {
     deskShadowR: 0,
     // WR-1865: y1 is the top of the highest back corner (BOOKS: 0.079 high plus the depth 0.169 / 3, and a little), no longer
     // the 0.08 of three flat spines; x0..x1 and the front line y0 are as before.
-    books: { x0: candleX + 0.50, x1: candleX + 0.74, y0: 0.10, y1: 0.240 },   // off the right edge on phones
-    // A glazed cup of tea beside the books (QD 2026-10-25 fix 1); off the right edge on phones, like them.
-    cup: { x: candleX + 0.83, base: 0.12, r: 0.030, h: 0.062 },
+    books: tall ? { x0: va - 0.46, x1: va - 0.22, y0: TALL.ROW, y1: TALL.ROW + 0.140 }
+      : { x0: candleX + 0.50, x1: candleX + 0.74, y0: 0.10, y1: 0.240 },
+    // A glazed cup of tea beside the books (QD 2026-10-25 fix 1).
+    cup: { x: tall ? va - 0.12 : candleX + 0.83, base: tall ? TALL.ROW + 0.040 : 0.12, r: 0.030, h: 0.062 },
+    view: { aspect: va, y0: 1 - vh, h: vh },
     // The open book (WR-1552, drawn by the shader). x, y0: centre of its front edge on the desk; hw: half the width over the
     // boards; h: the page block's crest above the board; dd: depth on screen. As large as the desk left of the saucer allows,
     // up to 0.31 (WR-1869: readable poems); on narrow windows it stays on screen and runs on below the saucer.
@@ -392,10 +410,12 @@ export function dripsAt(key, t) {
 // the left page always shows an earlier poem, faded. Everything is a function of t: nothing is stored, nothing wraps.
 export const STUDY = { SLOT_S: 210, W0: [6, 36], SPEED_J: 0.08, FADE_S: 5, APPEAR_S: 3, HOLD: [12, 40], TURN: [8, 11], FRESH_S: 2.2,
   U0: PAGE.U0, U_SPAN: PAGE.U_SPAN, V_TOP: PAGE.V_TOP, V_BOT: PAGE.V_BOT };
-let POEMS = [];
-// Install the poems (poems.json's "poems"); scene.js after the fetch, the tests from the file. Returns the laid-out poems.
-export function setPoems(list) {
-  POEMS = (list || []).slice(0, ATLAS.COLS * ATLAS.ROWS).map(layoutPoem);
+let POEMS = [], HAND = null;
+// Install the poems (poems.json's "poems") with the hand.js module that lays them out and times the pen; scene.js after the
+// fetch, the tests from the files. Returns the laid-out poems.
+export function setPoems(list, hand) {
+  HAND = hand;
+  POEMS = (list || []).slice(0, ATLAS.COLS * ATLAS.ROWS).map(hand.layoutPoem);
   return POEMS;
 }
 export const getPoems = () => POEMS;
@@ -447,7 +467,7 @@ export function studyAt(key, t, reduced = false) {
     pen: { on: 0, a: 0, v: STUDY.V_TOP, lift: 0.05, down: 0 }, poem: -1 };
   if (!POEMS.length) return o;
   const ev = studyIn(key, s), L = ev.L, id = (k) => poemOf(key, k);
-  const tw = (lt - ev.w0) * ev.sj, pn = penAtTime(L, tw), wk = sstep(ev.w0 - STUDY.APPEAR_S, ev.w0, lt), gone = sstep(ev.w1, ev.w1 + STUDY.FADE_S, lt);
+  const tw = (lt - ev.w0) * ev.sj, pn = HAND.penAtTime(L, tw), wk = sstep(ev.w0 - STUDY.APPEAR_S, ev.w0, lt), gone = sstep(ev.w1, ev.w1 + STUDY.FADE_S, lt);
   o.poem = ev.poem; o.leftId = id(s - 2); o.rightId = ev.poem;
   o.prog = lt < ev.w0 ? 0 : lt >= ev.w1 ? 99 : pn.prog;
   o.freshSpan = STUDY.FRESH_S * ev.sj / L.lineSecs;

@@ -3,13 +3,13 @@
 // (rain-window/drops.js) into a height target the size of the window; (3) the composite at full res: wall, desk, window, pillar,
 // flame and halo. The outside's clocks are sums of incommensurate waves (exterior.js, WR-1876). The flame comes from candle.js.
 import { run } from '../shared/core.js';
-import { program, fullscreenTriangle, FULLSCREEN_VS, renderTarget, glCount } from '../shared/gl.js';
+import { fullscreenTriangle, FULLSCREEN_VS, renderTarget, glCount } from '../shared/gl.js';
+import { buildLater } from './warm.js';
 import { rng } from '../shared/prng.js';
 import { startOffset } from '../shared/clock.js';
 import { createRain, FLOATS_PER_INSTANCE, PX } from '../rain-window/drops.js';
 import { createCandle, layout, studyRain, SCALE, MOTES, motesAt, BOOKS, BOOK_DEPTH_K, STEAM, steamAt, REVEAL,
-  deskShadowR, meltDrop, poolAt, dripsAt, DRIPS, DESK_PROPS, DEPTH_K0, deskDepthK, LIP_H, SHELF, STUDY, LEAF, studyAt, leafPoly, penPoint, setPoems } from './candle.js';
-import { ATLAS, rasterPoem, buildAtlas } from './hand.js';
+  deskShadowR, meltDrop, poolAt, dripsAt, DRIPS, DESK_PROPS, DEPTH_K0, deskDepthK, LIP_H, SHELF, STUDY, LEAF, ATLAS, studyAt, leafPoly, penPoint, setPoems } from './candle.js';
 import { exteriorPhases, fallRatios, BOKEH, REFL, bokehLevels, spillLevel, boltAt } from './exterior.js';
 import { PLASTER_URL, PLASTER_UNIT, plasterSupported, withPlaster, loadPlaster, afterLoad } from './plaster.js';
 import { mountSound } from '../shared/audio.js';
@@ -213,6 +213,7 @@ const COMP_FS = HIGHP + `varying vec2 vUv;
 uniform sampler2D uBg, uH;
 uniform vec2 uHTexel;          // one texel of the drop target, in window uv
 uniform float uAspect, uWinAspect, uSpring, uDesk, uShadowR, uGrain;
+uniform vec2 uView;            // WR-1893: pane y at the picture's foot, pane height in view (candle.js layout view): 0, 1 on wide panes
 uniform float uRoom;           // WR-1874: the room's soft light, 1 +- a few percent, following the flame (smoothed, 0.3-3 Hz)
 uniform float uSpill;          // WR-1881: the cool window spill, about 1 (exterior.js spillLevel); 0 with ?spill=0
 uniform float uPx;             // one canvas pixel in pane units (edge coverage)
@@ -788,7 +789,7 @@ vec3 filmic(vec3 x) {
   return mix(x, vec3(l), 0.35 * smoothstep(0.55, 1.0, l));
 }
 void main() {
-  vec2 p = vec2(vUv.x * uAspect, vUv.y);
+  vec2 p = vec2(vUv.x * uAspect, vUv.y * uView.y + uView.x);   // WR-1893: portrait shows more desk toward the viewer
   vec2 fc = flameC();
   // Wall: warm plaster, uneven, lit by the candle with inverse-square falloff; contact shade above the desk.
   // Relief from plasterH (normal by finite differences), plus faint limewash patches with crisp edges and lime settled
@@ -1767,7 +1768,8 @@ void main() {
       float soft = exp(-pow((p.x - S.x - 0.05 * S.z) / (0.50 * S.z), 2.0) - pow((p.y - yb + 0.010) / (0.10 * S.z), 2.0));
       col *= (1.0 - 0.70 * under) * (1.0 - 0.40 * soft);
       float rb = yb - p.y;
-      col += vec3(0.60, 0.55, 0.47) * (AMB * 0.8 + FIRE * uFl.z * 0.10 + 1.5 * sideFill(p)) * 0.30 * step(0.0, rb) * exp(-rb / 0.011 - pow((p.x - S.x) / (0.30 * S.z), 2.0));
+      // WR-1893: rb is clamped inside exp: far above the cup (a tall pane stands it lower) exp overflowed and step() * inf blacked the wall.
+      col += vec3(0.60, 0.55, 0.47) * (AMB * 0.8 + FIRE * uFl.z * 0.10 + 1.5 * sideFill(p)) * 0.30 * step(0.0, rb) * exp(-max(rb, 0.0) / 0.011 - pow((p.x - S.x) / (0.30 * S.z), 2.0));
       // WR-1866 (owner Dec 2: the steam can be more defined): three thin strands rise from the tea, each a ribbon that starts narrow
       // and sharp, widens and fades as it climbs, its sideways position and its thickness carried up from what the tea released
       // earlier (candle.js steamAt: no phase, nothing that wraps). The flame's side of each ribbon is the brighter one.
@@ -1931,11 +1933,11 @@ run({
   layers: {},   // the exterior's clocks are in exterior.js (several waves per layer), not one wrapped phase each
   init(ctx) {
     const gl = ctx.gl;
-    const pBg = program(gl, FULLSCREEN_VS, BG_FS);
-    const pDrop = program(gl, DROP_VS, DROP_FS);
     const mapOk = plasterSupported(gl);
     const poemsOk = gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS) > POEM_UNIT;   // WR-1869: no unit for the atlas: the pages stay blank
-    const pComp = program(gl, FULLSCREEN_VS, withPlaster((poemsOk ? '#define POEM_MAP\n' : '') + COMP_FS, mapOk));
+    const build = buildLater(gl, [[FULLSCREEN_VS, BG_FS], [DROP_VS, DROP_FS],
+      [FULLSCREEN_VS, withPlaster((poemsOk ? '#define POEM_MAP\n' : '') + COMP_FS, mapOk)]]);   // WR-1893 (warm.js)
+    const [pBg, pDrop, pComp] = build.programs;
     const tri = fullscreenTriangle(gl);
     const bg = renderTarget(gl, 1, 1), hRT = renderTarget(gl, 1, 1);
     const inst = ctx.version === 2
@@ -1950,7 +1952,7 @@ run({
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, 0, 1, 0, -1, 1, 1, 1]), gl.STATIC_DRAW);
     gl.bindBuffer(gl.ARRAY_BUFFER, ibo);
     gl.bufferData(gl.ARRAY_BUFFER, insts.byteLength, gl.DYNAMIC_DRAW);
-    const locs = ['aAxis', 'aShape', 'aParam'].map((a) => gl.getAttribLocation(pDrop.prog, a));
+    let locs = null;   // asked for once the programs are built
     const ext = ctx.version === 2 ? null : gl.getExtension('EXT_blend_minmax');
     const MAX = ctx.version === 2 ? gl.MAX : ext ? ext.MAX_EXT : 0;
     // Baked prop sprites (props/*.png): colour+alpha and normal for the cup and the pillar (the open book is drawn, WR-1552).
@@ -1987,9 +1989,10 @@ run({
       glCount.textures++;
       gl.bindTexture(gl.TEXTURE_2D, poemTex);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 0]));
-      new Promise((r) => afterLoad(r)).then(() => fetch(new URL('poems.json', import.meta.url).href)).then((r) => r.json()).then((j) => {   // after load, as the map: not page weight at load
+      // WR-1893: hand.js (the font and the raster) is asked for here too, so neither is page weight at load.
+      new Promise((r) => afterLoad(r)).then(() => Promise.all([fetch(new URL('poems.json', import.meta.url).href).then((r) => r.json()), import('./hand.js')])).then(([j, hand]) => {
         if (!gl.isTexture(poemTex)) return;
-        const atlas = buildAtlas(setPoems(j.poems).map(rasterPoem));
+        const atlas = hand.buildAtlas(setPoems(j.poems, hand).map(hand.rasterPoem));
         gl.bindTexture(gl.TEXTURE_2D, poemTex);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, atlas.w, atlas.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, atlas.data);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
@@ -2007,12 +2010,14 @@ run({
         W = w; Hh = h;
         L = layout(w / h);
         sim.setAspect(winAspect(L));
-        hw = Math.max(1, Math.ceil((L.win.x1 - L.win.x0) * h));   // the drop target matches the window's pixels
-        hh = Math.max(1, Math.ceil((L.win.top - L.win.sill) * h));
+        hw = Math.max(1, Math.ceil((L.win.x1 - L.win.x0) * h / L.view.h));   // the window's pixels
+        hh = Math.max(1, Math.ceil((L.win.top - L.win.sill) * h / L.view.h));
         bg.resize(Math.ceil(hw / 3), Math.ceil(hh / 3));           // the exterior is out of focus anyway
         hRT.resize(hw, hh);
       },
       frame(f) {
+        if (!build.step()) return false;   // the loading state stays up (core.js hides it and starts judging the frame rate on the first drawn frame)
+        locs = locs || ['aAxis', 'aShape', 'aParam'].map((a) => gl.getAttribLocation(pDrop.prog, a));
         sim.step(f.dt);
         // WR-1874: the walls and the desk answer the flame. candle.at(t) is random access, so the flame's light is averaged
         // over the last 0.3 s (its 10 Hz puff is gone, 0.3-3 Hz sway, drift and drafts stay) and read as a few percent of the
@@ -2088,7 +2093,8 @@ run({
         gl.uniform4f(pComp.loc('uCupS'), L.sprites.cup.x, L.sprites.cup.y, L.sprites.cup.w, 0);
         gl.uniform4f(pComp.loc('uPillarS'), L.sprites.pillar.x, L.sprites.pillar.y, L.sprites.pillar.w, 0);
         gl.uniform2f(pComp.loc('uHTexel'), 1 / hw, 1 / hh);
-        gl.uniform1f(pComp.loc('uAspect'), aspect);
+        gl.uniform1f(pComp.loc('uAspect'), L.view.aspect);
+        gl.uniform2f(pComp.loc('uView'), L.view.y0, L.view.h);
         gl.uniform1f(pComp.loc('uWinAspect'), wa);
         gl.uniform1f(pComp.loc('uSpring'), L.win.spring);
         gl.uniform1f(pComp.loc('uDesk'), L.desk);
@@ -2098,7 +2104,7 @@ run({
         gl.uniform1f(pComp.loc('uGrain'), grain.next());
         gl.uniform1f(pComp.loc('uRoom'), room);
         gl.uniform1f(pComp.loc('uSpill'), SPILL_ON ? spillLevel(f.t, REDUCED) * (1 + 1.6 * bolt.a) : 0);   // WR-1881: its own flicker, up a little with the lightning
-        gl.uniform1f(pComp.loc('uPx'), 1 / Hh);
+        gl.uniform1f(pComp.loc('uPx'), L.view.h / Hh);
         gl.uniform4f(pComp.loc('uWin'), L.win.x0, L.win.sill, L.win.x1, L.win.top);
         gl.uniform4f(pComp.loc('uCandle'), L.candle.x, L.candle.base, L.candle.top - drop, L.candle.r);
         // len stretches the flame and thins it (volume roughly kept).
@@ -2156,8 +2162,7 @@ run({
         if (plaster) { plaster.disposed = true; gl.deleteTexture(plaster.tex); glCount.textures--; }
         if (poemTex) { gl.deleteTexture(poemTex); glCount.textures--; }
         gl.deleteBuffer(corners); gl.deleteBuffer(ibo); glCount.buffers -= 2;
-        gl.deleteProgram(pBg.prog); gl.deleteProgram(pDrop.prog); gl.deleteProgram(pComp.prog);
-        glCount.programs -= 3;
+        build.dispose();
       },
     };
   },
@@ -2165,3 +2170,4 @@ run({
   health: () => ({ tipX4k: last.tipX * SCALE * 2160, len: last.len, bright: last.bright, draft: last.draft, bolt: boltNow,
     plasterMap: mapDrawn }),   // so a capture record says what it drew
 });
+document.getElementById('first')?.remove();   // WR-1893: run() has put its own cover on the stage
