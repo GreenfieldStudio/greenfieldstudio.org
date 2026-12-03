@@ -156,7 +156,8 @@ export function run(opts) {
     const dt = Math.min(gap / 1000, 0.1); // a long stall never jumps the scene
     st.t += dt;
     // One long gap is a pause (GC, OS hiccup, debugger), not slowness: it must not shrink the canvas (BH2-4).
-    if (gap > budget * 4) { st.gapAvg = budget; st.slow = 0; } else adapt(gap);
+    // WR-1893: nothing is judged before the first picture: slow frames while shaders build must not shrink the canvas.
+    if (gap > budget * 4 || !st.shown) { st.gapAvg = budget; st.slow = 0; } else adapt(gap);
     resize();
     draw(dt);
   }
@@ -168,6 +169,8 @@ export function run(opts) {
   function shouldRun() { return st.started && st.visible && st.onScreen && !st.lost && !st.failed && !!st.scene; }
   function start() {
     if (st.running || !shouldRun()) return;
+    // WR-1893: running without a picture yet (also Resume after a restore while paused) is always under the cover.
+    if (!st.shown) showPoster('');
     st.t = liveT(); st.pausedAt = 0;
     st.running = true; st.last = 0; st.raf = requestAnimationFrame(tick);
   }
@@ -191,7 +194,9 @@ export function run(opts) {
   });
   canvas.addEventListener('webglcontextrestored', () => {
     st.lost = false;
-    if (initGL()) { hidePoster(); update(); }
+    // WR-1893: a rebuilt scene may build for seconds, so the cover stays (words from the page) until its first drawn frame, and
+    // nothing is judged until then. A visitor who had paused sees no loading words.
+    if (initGL()) { st.shown = false; if (st.started) showPoster(''); else hidePoster(); update(); }
   });
 
   function begin() {
