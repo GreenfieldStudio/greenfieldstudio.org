@@ -1894,7 +1894,7 @@ void main() {
   vec2 v = vUv - 0.5;
   col *= 1.0 - VIGNETTE * dot(v, v);
   col = filmic(col);
-  // WR-1910 (owner Dec 3, on a phone: shimmer, a washed screen): no moving grain, and nothing that grows on a small canvas.
+  // WR-1910 (against shimmer and a washed screen on phones): no moving grain, and nothing that grows on a small canvas.
   col += (stillHash(gl_FragCoord.xy) + stillHash(gl_FragCoord.yx + 11.7) - 1.0) * DITHER;
   gl_FragColor = vec4(col, 1.0);
 }`;
