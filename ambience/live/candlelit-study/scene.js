@@ -27,7 +27,7 @@ const mixer = mountMixer({ el: document.getElementById('sound'), sound, key: 'wa
 // Piano mode (modes.js, WR-1871) loads after the page; the piano itself comes with the worklet.
 afterLoad(() => import('./modes.js').then((m) => m.mountPianoMode({ el: document.getElementById('sound'), sound, mixer })).catch(() => {}));
 
-window.WAFunnel.mount(document.getElementById('card'), 'candlelit-study', { base: '../../', linksUrl: '../links.json' });
+window.WAFunnel?.mount(document.getElementById('card'), 'candlelit-study', { base: '../../', linksUrl: '../links.json' });
 
 const HIGHP = `#ifdef GL_FRAGMENT_PRECISION_HIGH
 precision highp float;

@@ -137,6 +137,19 @@ test('a live page marked noindex is not in the sitemap, and the footer links the
   assert.ok(readFileSync(join(ROOT, 'index.html'), 'utf8').includes('<a href="ambience/live/">Live scenes</a>'), 'home footer');
 });
 
+test('the study scene goes on when shared/funnel.js did not load, and mounts its card when it did', () => {
+  const src = readFileSync(join(ROOT, 'ambience/live/candlelit-study/scene.js'), 'utf8');
+  const call = src.split('\n').find((l) => l.startsWith('window.WAFunnel'));
+  assert.ok(call, 'scene.js mounts the funnel card at top level');
+  const run = new Function('window', 'document', call);
+  const doc = { getElementById: (id) => id };
+  // a throw here would stop the module before run(): the loading words would stand for ever
+  assert.doesNotThrow(() => run({}, doc));
+  const mounted = [];
+  run({ WAFunnel: { mount: (...a) => mounted.push(a) } }, doc);
+  assert.deepEqual(mounted.map((a) => a.slice(0, 2)), [['card', 'candlelit-study']]);
+});
+
 test('the privacy page and its sitemap date are not older than its live-scene line', () => {
   const page = readFileSync(join(ROOT, 'privacy/index.html'), 'utf8');
   if (!page.includes('../ambience/live/')) return;

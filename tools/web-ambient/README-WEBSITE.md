@@ -123,3 +123,11 @@ From web-ambient branch `claude/wr1871-study-piano` (PR https://github.com/Green
 - Nothing recorded or sampled: the piano is our own synthesis and our own rules (web-ambient `LICENSES.md`).
 - Weight: `modes.js` is requested after `load`; `piano.js` and `composer.js` come with the sound worklet on the Sound on tap.
 - Stored in the visitor's browser: also `wa-mode-candlelit-study` (rain or piano); the privacy page line names it.
+
+# Merge-ready review, 2026-12-03 (WR-1552)
+
+Changed here only, to port back to web-ambient before the next take-in:
+
+- `candlelit-study/scene.js`: `window.WAFunnel?.mount(...)`. With `shared/funnel.js` blocked or lost, the top-level call threw,
+  `run()` never ran and the loading words stayed for ever. Test: `tools/check-film-links.mjs`. `rain-window/scene.js` has the same
+  unguarded call on `main` and is left as it is.
