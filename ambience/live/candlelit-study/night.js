@@ -1,8 +1,10 @@
 // Candlelit Study: the sleep timer, the sleep screen and honest phone playback (WR-1913). Loaded after the page by scene.js.
 //   timer:  30 / 45 / 60 min or off. Over the last FADE_S the sound falls evenly in dB to FLOOR_DB, then to zero. The fade is
 //           AudioParam automation on a gain after the limiter, so the audio thread runs it while the page is hidden or the
-//           phone is locked (page timers are throttled there); the end is a silent source's onended on the same clock. The
-//           deadline is wall time: after an interruption the fade is laid out again from what is left.
+//           phone is locked (page timers are throttled there); the end is a silent source's onended on the same clock. That
+//           event needs the page's script: while it is frozen the gain is silent but the context keeps running, and is
+//           suspended only when the script runs again. The deadline is wall time: after an interruption the fade is laid
+//           out again from what is left.
 //   screen: one tap fades the page to black and stops drawing; one tap brings it back. With the timer it comes by itself
 //           when the last fade begins, once per timer. The sound is not touched.
 //   phone:  while the sound should be on but the browser has stopped it, the button says so and one tap resumes.
@@ -51,6 +53,7 @@ export function mountNight(sound, { doc = document, win = window, nav = navigato
   box.setAttribute('aria-label', 'Sleep timer');
   const choices = TIMES.map((m) => {
     const b = make('button', 'wa-btn', m ? `${m} min` : 'Off');
+    b.style.padding = '0 10px'; // Off stays on the first line at 390 px wide
     b.addEventListener('click', () => choose(m));
     box.appendChild(b);
     return b;
@@ -88,7 +91,7 @@ export function mountNight(sound, { doc = document, win = window, nav = navigato
         btn.textContent = 'Sound off'; btn.setAttribute('aria-pressed', String(runs)); say(runs ? 'Sound is on.' : 'Sound is paused.');
       }
     }
-    if (nav.mediaSession && st) nav.mediaSession.playbackState = st.on && !stopped ? 'playing' : 'paused';
+    if (nav.mediaSession && st) nav.mediaSession.playbackState = st.on && ctx && ctx.state === 'running' && !pagePaused() ? 'playing' : 'paused';
     describe();
   }
 
