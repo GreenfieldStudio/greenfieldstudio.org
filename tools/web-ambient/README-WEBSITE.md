@@ -124,6 +124,14 @@ From web-ambient branch `claude/wr1871-study-piano` (PR https://github.com/Green
 - Weight: `modes.js` is requested after `load`; `piano.js` and `composer.js` come with the sound worklet on the Sound on tap.
 - Stored in the visitor's browser: also `wa-mode-candlelit-study` (rain or piano); the privacy page line names it.
 
+# Candlelit Study still and loading words, 2026-12-03 (WR-1895)
+
+From web-ambient branch `claude/wr1895-study-load` (PR https://github.com/GreenfieldStudio/web-ambient/pull/7). Changed here only
+after that, to port back to web-ambient before the next take-in:
+
+- `candlelit-study/loadguard.js`: a failed `shared/funnel.js` (the scene runs without it) is not reported as a picture that did not
+  load, and while the graphics context is lost the runtime's own words stay. Test: `tools/check-film-links.mjs`.
+
 # Merge-ready review, 2026-12-03 (WR-1552)
 
 Changed here only, to port back to web-ambient before the next take-in:
