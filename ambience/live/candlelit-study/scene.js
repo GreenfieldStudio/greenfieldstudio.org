@@ -1049,7 +1049,7 @@ void main() {
       float pyT = vpR.y + (uCandle.z - vpR.y) * REFL_K, pyB = vpR.y + (uCandle.y - vpR.y) * REFL_K, pxC = vpR.x + (uCandle.x - vpR.x) * REFL_K;
       float pwR = uCandle.w * REFL_K;
       float pill = (1.0 - smoothstep(0.80 * pwR, 1.20 * pwR, abs(p.x - pxC))) * smoothstep(pyB - 0.003, pyB + 0.003, p.y)
-        * (1.0 - smoothstep(pyT - 0.002, pyT + 0.003, p.y)) * exp(-(pyT - p.y) / 0.035);
+        * (1.0 - smoothstep(pyT - 0.002, pyT + 0.003, p.y)) * exp(-max(pyT - p.y, -0.003) / 0.035);
       vec2 dv = p - fi;
       float veil = exp(-dot(dv, dv) / 0.012);
       gc += (vec3(1.0, 0.74, 0.46) * 2.0 * tear + vec3(1.0, 0.60, 0.30) * (0.55 * pill + 0.50 * veil)) * (uFl.z * REFL_R) * (1.0 - 0.6 * cover);
