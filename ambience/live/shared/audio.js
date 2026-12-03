@@ -92,7 +92,10 @@ export function mountSound({ el, worklet, processor, seed, volume = DEFAULT_VOLU
     // The AudioContext is created inside the tap handler (autoplay rules).
     st.ctx = new AudioContext({ latencyHint: 'playback' });
     try {
-      st.nodes = await build(st.ctx, { worklet: absWorklet, processor, seed, volume: gainNow(), clock, mix: st.mix });
+      const startMix = st.mix;
+      st.nodes = await build(st.ctx, { worklet: absWorklet, processor, seed, volume: gainNow(), clock, mix: startMix });
+      // setMix() replaces st.mix; one that came while the module was loading had no node to go to: send the latest now.
+      if (st.mix !== startMix) st.nodes.voice.port.postMessage({ mix: st.mix });
     } catch (e) {
       // A failed build (worklet fetch blip) must not leave a half-made context behind: the next tap starts afresh.
       const ctx = st.ctx;

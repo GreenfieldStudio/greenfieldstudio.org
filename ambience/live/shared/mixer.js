@@ -7,6 +7,7 @@
 //     layers: [{ id: 'glass', label: 'Rain on glass' }, { id: 'wind', label: 'Wind' }] });
 //
 // `sound` is the controller mountSound() returns (setMix); `doc`/`storage` are injectable for tests.
+// Returns { mix(), own(), inputs, box, set(id, 0..1, { save }), keep(bool) }; without a sound controller set() returns false.
 
 export function loadMix(storage, key, layers) {
   const mix = {};
@@ -34,8 +35,10 @@ function defaultStorage() {
 export function mountMixer({ el, sound, key, layers, doc = document, storage = defaultStorage() }) {
   const store = storage || { getItem: () => null, setItem: () => { throw new Error('no storage'); } };
   const mix = loadMix(store, key, layers);
-  if (!sound || !sound.setMix) return { mix: () => ({ ...mix }), inputs: [] };
+  const own = { ...mix }; // the visitor's stored levels; a preset changes `mix` only
+  if (!sound || !sound.setMix) return { mix: () => ({ ...mix }), own: () => ({ ...own }), inputs: [], set: () => false, keep: () => {} };
   sound.setMix(mix);
+  let keeping = true; // false (keep(false)): a moved slider is heard but not the visitor's stored level
 
   const box = doc.createElement('fieldset');
   box.className = 'wa-mixer';
@@ -57,12 +60,22 @@ export function mountMixer({ el, sound, key, layers, doc = document, storage = d
       mix[l.id] = v / 100;
       slider.setAttribute('aria-valuetext', `${v} %`);
       sound.setMix({ [l.id]: mix[l.id] });
-      saveMix(store, key, mix);
+      if (keeping) { own[l.id] = mix[l.id]; saveMix(store, key, own); }
     });
     label.appendChild(slider);
     box.appendChild(label);
     inputs.push(slider);
   }
   el.appendChild(box);
-  return { mix: () => ({ ...mix }), inputs };
+  // set(id, 0..1, { save }): moves a slider from code; save: false (a preset) stores nothing, own() keeps the visitor's level.
+  const set = (id, value, { save = true } = {}) => {
+    const i = layers.findIndex((l) => l.id === id);
+    if (i < 0) return false;
+    const n = Number(value), v = Math.min(1, Math.max(0, Number.isFinite(n) ? n : 1)), s = inputs[i];
+    mix[id] = v; s.value = String(Math.round(v * 100)); s.setAttribute('aria-valuetext', `${s.value} %`);
+    sound.setMix({ [id]: v });
+    if (save) { own[id] = v; saveMix(store, key, own); }
+    return true;
+  };
+  return { mix: () => ({ ...mix }), own: () => ({ ...own }), inputs, box, set, keep: (on) => { keeping = !!on; } };
 }

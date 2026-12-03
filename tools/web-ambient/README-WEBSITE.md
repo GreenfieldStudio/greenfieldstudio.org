@@ -112,3 +112,14 @@ From web-ambient branch `claude/wr1898-study-rain-c` (PR https://github.com/Gree
 - Not taken: `shared/*` (the website's `mixer.js` already has the per-layer `def`). `rain-window/` is unchanged; the study no longer
   imports `rain-window/sound.js`.
 - Stored in the visitor's browser: still `wa-mix-candlelit-study` (slider levels, now `rain` and `wind`).
+
+# Candlelit Study piano mode, 2026-12-03 (WR-1871, WR-1552)
+
+From web-ambient branch `claude/wr1871-study-piano` (PR https://github.com/GreenfieldStudio/web-ambient/pull/3), no new package.
+
+- Copied: `candlelit-study/composer.js`, `piano.js`, `modes.js` (all new), `sound.js`, `scene.js` and `contents.json`. By hand: one
+  sentence in `candlelit-study/drawn.md`; `shared/mixer.js` (`own()`, `box`, `set()`, `keep()`) and `shared/audio.js` (a mix set while the
+  worklet loads is sent afterwards). The website's `shared/*` is newer: do not copy those files from web-ambient.
+- Nothing recorded or sampled: the piano is our own synthesis and our own rules (web-ambient `LICENSES.md`).
+- Weight: `modes.js` is requested after `load`; `piano.js` and `composer.js` come with the sound worklet on the Sound on tap.
+- Stored in the visitor's browser: also `wa-mode-candlelit-study` (rain or piano); the privacy page line names it.

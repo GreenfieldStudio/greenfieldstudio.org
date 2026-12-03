@@ -24,8 +24,11 @@ const ROOM = { TAPS: [0, 0.075, 0.15, 0.225, 0.3], GAIN: 1.6, MIN: 0.85, MAX: 1.
 // Rain on the arched window, soft wind, a quiet room tone, now and then the candle's soft sputter (sound.js).
 const sound = mountSound({ el: document.getElementById('sound'), worklet: 'sound.worklet.js', processor: 'wa-candlelit-study', seed: 'candlelit-study' });
 mountControls({ stage: document.getElementById('stage'), sound });
-mountMixer({ el: document.getElementById('sound'), sound, key: 'wa-mix-candlelit-study',
+const mixer = mountMixer({ el: document.getElementById('sound'), sound, key: 'wa-mix-candlelit-study',
   layers: [{ id: 'rain', label: 'Rain' }, { id: 'wind', label: 'Wind', def: 0.5 }] });
+// Rain or piano mode (modes.js; WR-1871): asked for only after the page has loaded, so it adds nothing to the page's
+// weight at load; the piano itself (piano.js, composer.js) comes with the sound worklet, on the Sound on tap.
+afterLoad(() => import('./modes.js').then((m) => m.mountPianoMode({ el: document.getElementById('sound'), sound, mixer })).catch(() => {}));
 
 window.WAFunnel.mount(document.getElementById('card'), 'candlelit-study', { base: '../../', linksUrl: '../links.json' });
 
