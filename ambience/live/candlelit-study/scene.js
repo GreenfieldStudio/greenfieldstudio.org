@@ -1,7 +1,6 @@
 // Candlelit Study: a pillar candle on a wooden desk in front of a rainy arched window, at night.
-// Three passes per frame: (1) the night exterior into a small window-local target; (2) the rain drops on the glass
-// (rain-window/drops.js) into a height target the size of the window; (3) the composite at full res: wall, desk, window, pillar,
-// flame and halo. The outside's clocks are sums of incommensurate waves (exterior.js, WR-1876). The flame comes from candle.js.
+// Passes: (1) night exterior (exterior.js, WR-1876); (2) rain drops on the glass (rain-window/drops.js) as height;
+// (3) full-res composite: wall, desk, window, pillar, flame (candle.js) and halo.
 import { run } from '../shared/core.js';
 import { fullscreenTriangle, FULLSCREEN_VS, renderTarget, glCount } from '../shared/gl.js';
 import { buildLater } from './warm.js';
@@ -17,8 +16,7 @@ import { mountControls } from '../shared/controls.js';
 import { mountMixer } from '../shared/mixer.js';
 
 const FALL_K = fallRatios();
-// WR-1874: how the room's soft light follows the flame (the average of the flame's brightness over TAPS seconds back, its
-// swing GAIN times larger: a candle's bounce off the walls moves more than the flame's own light on a nearby surface).
+// WR-1874: room light = flame brightness averaged over TAPS s back, swing times GAIN (wall bounce moves more).
 const ROOM = { TAPS: [0, 0.075, 0.15, 0.225, 0.3], GAIN: 1.6, MIN: 0.85, MAX: 1.15 };
 
 // Rain on the arched window, soft wind, a quiet room tone, now and then the candle's soft sputter (sound.js).
@@ -26,8 +24,7 @@ const sound = mountSound({ el: document.getElementById('sound'), worklet: 'sound
 mountControls({ stage: document.getElementById('stage'), sound });
 const mixer = mountMixer({ el: document.getElementById('sound'), sound, key: 'wa-mix-candlelit-study',
   layers: [{ id: 'rain', label: 'Rain' }, { id: 'wind', label: 'Wind', def: 0.5 }] });
-// Rain or piano mode (modes.js; WR-1871): asked for only after the page has loaded, so it adds nothing to the page's
-// weight at load; the piano itself (piano.js, composer.js) comes with the sound worklet, on the Sound on tap.
+// Piano mode (modes.js, WR-1871) loads after the page; the piano itself comes with the worklet.
 afterLoad(() => import('./modes.js').then((m) => m.mountPianoMode({ el: document.getElementById('sound'), sound, mixer })).catch(() => {}));
 
 window.WAFunnel.mount(document.getElementById('card'), 'candlelit-study', { base: '../../', linksUrl: '../links.json' });

@@ -43,6 +43,8 @@ function defaultStorage() {
 }
 
 export function mountPianoMode({ el, sound, mixer, doc = document, storage = defaultStorage(), search = globalThis.location ? globalThis.location.search : '' }) {
+  // No sound controller (a browser without AudioWorklet): mount nothing, a button or slider there would do nothing.
+  if (!sound || !sound.setMix) return null;
   let mode = pickMode(search, storage);
 
   const group = doc.createElement('div');
@@ -53,7 +55,7 @@ export function mountPianoMode({ el, sound, mixer, doc = document, storage = def
     const b = doc.createElement('button');
     b.type = 'button'; b.className = 'wa-btn'; b.textContent = m.label;
     b.setAttribute('aria-pressed', 'false');
-    b.addEventListener('click', () => setMode(m.id));
+    b.addEventListener('click', () => { if (m.id !== mode) setMode(m.id); }); // the pressed button keeps the visitor's levels
     group.appendChild(b);
     return b;
   });
