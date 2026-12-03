@@ -5,7 +5,9 @@
  * writes the tag too. Offline, no browser.
  */
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { applyCsp, cspProblems, policyFor, readTags, servedPages, PLAYER_ORIGIN, COUNTER_SCRIPT } from './lib/csp.mjs';
@@ -95,6 +97,22 @@ test('frames, data: images and form targets only where the page needs them', () 
   assert.deepEqual(page(form, '', 'x/index.html', { counter: true, signup }), []);
   refused(form, 'would block');
   refused('<form action="https://example.com/" method="post"></form>', 'would block');
+});
+
+test('a list refresh never rewrites a page the daily workflow does not commit, even with a stale tag', () => {
+  const root = mkdtempSync(join(tmpdir(), 'check-csp-'));
+  try {
+    // everything the two sync tools read: the tools, the film data, every page (sync-chrome rewrites them all)
+    for (const p of ['tools', 'assets/media/ambience/films', 'ambience', 'sitemap.xml', ...servedPages(SITE)]) cpSync(join(SITE, p), join(root, p), { recursive: true });
+    const page = join(root, 'wallpapers', 'index.html');
+    const stale = readFileSync(page, 'utf8').replace("object-src 'none'", 'object-src *');
+    writeFileSync(page, stale);
+    const r = spawnSync(process.execPath, [join(root, 'tools', 'sync-ambience.mjs'), '--offline'], { encoding: 'utf8', timeout: 60000 });
+    assert.equal(r.status, 0, r.stderr || r.stdout);
+    assert.equal(readFileSync(page, 'utf8') === stale, true, 'wallpapers/index.html was rewritten');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('the film page generator writes the tag', () => {

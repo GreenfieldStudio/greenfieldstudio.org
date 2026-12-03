@@ -210,13 +210,15 @@ html = applyCsp(html, 'ambience/index.html');
 const privacyBefore = readFileSync(PRIVACY, 'utf8');
 const wallpapersBefore = readFileSync(WALLPAPERS, 'utf8');
 // the wallpapers page carries the box too, so its policy is rewritten with it
-const wallpapersAfter = applyCsp(putAt(wallpapersBefore.replace(/\r\n/g, '\n'), 'signup', signupSection('../'), '    '), 'wallpapers/index.html');
+// Only when the box changed: the daily workflow does not commit this page, so an unrelated policy change must not touch it.
+let wallpapersAfter = putAt(wallpapersBefore.replace(/\r\n/g, '\n'), 'signup', signupSection('../'), '    ');
+if (wallpapersAfter !== wallpapersBefore.replace(/\r\n/g, '\n')) wallpapersAfter = applyCsp(wallpapersAfter, 'wallpapers/index.html');
 let privacyAfter = putAt(privacyBefore.replace(/\r\n/g, '\n'), 'signup', privacyBlock(), '        ');
 // while the box is on, the privacy page's date is the day its email paragraph was written (tools/signup.mjs)
 if (privacyDate()) privacyAfter = privacyAfter.replace(/(<b>last updated )\d{4}-\d{2}-\d{2}(<\/b>)/, `$1${privacyDate()}$2`);
 if (CHECK) {
   // compare with line endings ignored: a Windows checkout may hold CRLF
-  const problems = html.replace(/\r/g, '') !== before.replace(/\r/g, '') ? ['ambience/index.html differs from films.json and tools/upcoming-films.json (a planned film past its go-live time drops off)'] : [];
+  const problems = html.replace(/\r/g, '') !== before.replace(/\r/g, '') ? ['ambience/index.html differs from films.json and tools/upcoming-films.json (a planned film past its go-live time drops off), or its policy tag from tools/lib/csp.mjs'] : [];
   if (privacyAfter.replace(/\r/g, '') !== privacyBefore.replace(/\r/g, '')) problems.push('privacy/index.html differs from tools/signup.mjs');
   if (wallpapersAfter.replace(/\r/g, '') !== wallpapersBefore.replace(/\r/g, '')) problems.push('wallpapers/index.html differs from tools/signup.mjs');
   problems.push(...syncFilmPages({ site: SITE, db, cfgFile: CFG, check: true }));
