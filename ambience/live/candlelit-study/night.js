@@ -1,5 +1,5 @@
 // Candlelit Study: the sleep timer, the sleep screen and honest phone playback (WR-1913). Loaded after the page by scene.js.
-//   timer:  30 / 45 / 60 min or off; off on every visit until a time is tapped (owner, Dec 3), so nothing then fades, ends or
+//   timer:  30 / 45 / 60 min or off; off on every visit until a time is tapped, so nothing then fades, ends or
 //           blacks the screen by itself. Over the last FADE_S the sound falls evenly in dB to FLOOR_DB, then to zero. The fade is
 //           AudioParam automation on a gain after the limiter, so the audio thread runs it while the page is hidden or the
 //           phone is locked (page timers are throttled there); the end is a silent source's onended on the same clock. That
