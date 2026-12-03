@@ -1,0 +1,13 @@
+{
+  "note": "The poems the pen writes in the open book (WR-1869). Original, calm, short. Edit freely: at most 8 poems, 2 to 4 lines, each line up to 17 characters, only a-z, A-Z and , . ! ? ' - ; : (tools/study_poem_test.mjs checks the rest). speed: the pen's pace for this poem (1 = a line in about 14 seconds).",
+  "poems": [
+    { "id": "soft-rain", "speed": 1.0, "lines": ["the rain is soft,", "the candle low,", "and all is well."] },
+    { "id": "tea", "speed": 0.9, "lines": ["a cup of tea,", "a page, a flame;", "nothing to chase."] },
+    { "id": "window-song", "speed": 1.15, "lines": ["the window hums", "its quiet song;", "I listen long."] },
+    { "id": "sleeping-books", "speed": 0.85, "lines": ["old books asleep", "on the shelf,", "dreaming of", "other rooms."] },
+    { "id": "one-flame", "speed": 1.05, "lines": ["one small flame,", "holding the dark", "gently away."] },
+    { "id": "hush", "speed": 0.95, "lines": ["hush, the house", "breathes slow,", "and so do I."] },
+    { "id": "hiding-stars", "speed": 1.2, "lines": ["stars are hiding", "behind the rain;", "I do not mind."] },
+    { "id": "gold-and-low", "speed": 0.8, "lines": ["clocks can wait;", "the night is long", "and the light is", "gold and low."] }
+  ]
+}

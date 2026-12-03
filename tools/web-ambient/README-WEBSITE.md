@@ -55,3 +55,68 @@ and `site/links.json` at `/ambience/live/links.json`. All paths inside are relat
 
 - `node tools/package.mjs --verify .` from the web-ambient project, or compare MANIFEST.json sha256 values yourself.
 - `node tools/check.mjs` (and `--browser` under the RENDER-LOCK rules) runs from inside this folder.
+
+# Candlelit Study take-in, 2026-12-02 (WR-1552)
+
+Package `web-ambient-2026-12-02` (scenes candlelit-study and rain-window), built from web-ambient commit `435ad2a`
+(PR https://github.com/GreenfieldStudio/web-ambient/pull/2, a draft). What was taken in:
+
+- `ambience/live/candlelit-study/` (20 files incl. the plaster map and nine prop images), `ambience/live/index.html` (hub, two cards) and
+  `ambience/live/links.json` (the study entry): the package's files, MANIFEST sha256 verified before committing (git stores text as LF here, the
+  package's CRLF text files are LF in the blob; the 2 images and the map are binary and identical).
+- NOT taken from the package: `shared/*` and the rest of `rain-window/`. That package was built from a tree that lacks the WR-1272 fixes
+  of the 2026-11-26 take-in above (Sound on after Pause all, Resume, mono fold, trail beads), so copying them would have reverted the
+  live rain scene. The study runs on the files already here, plus one change to `rain-window/drops.js`: the study's `dropPow` option
+  (size-draw exponent, default 2 = the old behaviour, so the rain scene is unchanged; 2 lines, from the package's drops.js) and, from
+  WR-1860 (web-ambient PR 2), the `trailW` option (a trail's half width as a share of its drop's radius, default 0.34 = the old
+  behaviour; the study passes 0.20). `candle.js` and `scene.js` are the web-ambient PR 2 files after WR-1860.
+- `tools/audit.mjs` lists the study page; `tools/check-film-links.mjs` checks it is noindex and not in the sitemap. The study has no film
+  (`film: null`), so no film page gets a "Try it live" link.
+
+## Third-party texture
+
+`ambience/live/candlelit-study/textures/plaster_wall.jpg`: study wall plaster map, CC0 1.0 (derived), built by `tools/plaster_map.py` from two files of
+Poly Haven (https://polyhaven.com) grey_plaster_03, licence CC0 1.0 (https://polyhaven.com/license), downloaded Fri Nov 27 2026:
+
+- `grey_plaster_03_diff_1k.jpg` (tone detail), 486612 bytes: https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/grey_plaster_03/grey_plaster_03_diff_1k.jpg
+- `grey_plaster_03_nor_gl_1k.jpg` (surface normal), 467515 bytes: https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/grey_plaster_03/grey_plaster_03_nor_gl_1k.jpg
+
+Stored in the visitor's browser (never sent anywhere): `wa-mix-candlelit-study` (sound-mix slider levels), same kind as the rain scene's; the privacy page's live-scene line covers it.
+
+# Candlelit Study update, 2026-12-03 (WR-1552, website-ready phase B)
+
+Package `web-ambient-2026-12-03` (scenes candlelit-study and rain-window), built from web-ambient commit `25fb105`
+(branch `claude/wr1552-plaster`, PR https://github.com/GreenfieldStudio/web-ambient/pull/2 including PR 4), MANIFEST sha256 verified.
+
+- Taken in: the study files that changed since the last take-in: `candle.js`, `contents.json` (three books), `drawn.md`, `plaster.js` (map on
+  texture unit 6, so 8-unit devices draw it) and `scene.js` (desk edge and back lip, shadows, shelf, sill, rainy window). The other study files,
+  the hub and `links.json` already equal the package.
+- Not taken, as before: `shared/*` and the rest of `rain-window/`. `rain-window/drops.js` is unchanged by this update (its `dropPow`, `trailW`
+  and `beads()` additions are already here; it keeps the WR-1272 fixes the package's copy lacks).
+- The plaster map is unchanged (sha256 `ab5c19465910d2dc8e2cf4c9b1643a2d0541259b1c1251346d2b57015cb75a1f`), same sources and licence as above.
+
+# Candlelit Study go-live fixes, 2026-12-03 (WR-1893, WR-1552)
+
+From web-ambient `c297013` (branch `claude/wr1893-golive`, PR https://github.com/GreenfieldStudio/web-ambient/pull/5), no new package.
+
+- Copied: `candlelit-study/candle.js`, `scene.js`, `hand.js`, `warm.js` (new) and `share.jpg`.
+- By hand: `candlelit-study/index.html` (static cover, loading words, noscript style) and `shared/core.js` (the `!st.shown` condition in
+  `tick()`, the cover in `start()`, the context-restore line). The website's `core.js` is newer: do not copy that file.
+
+# Candlelit Study sound, 2026-12-03 (WR-1898, WR-1552)
+
+From web-ambient branch `claude/wr1898-study-rain-c` (PR https://github.com/GreenfieldStudio/web-ambient/pull/6), no new package.
+
+- Copied: `candlelit-study/rain.js` (new: the study's own rain voice, clip C of the owner's listening card), `sound.js`, `scene.js`
+  (mixer: Rain and Wind, the Room slider is gone). By hand: one phrase in `candlelit-study/drawn.md` (soft wind).
+- Not taken: `shared/*` (the website's `mixer.js` already has the per-layer `def`). `rain-window/` is unchanged; the study no longer
+  imports `rain-window/sound.js`.
+- Stored in the visitor's browser: still `wa-mix-candlelit-study` (slider levels, now `rain` and `wind`).
+
+# Merge-ready review, 2026-12-03 (WR-1552)
+
+Changed here only, to port back to web-ambient before the next take-in:
+
+- `candlelit-study/scene.js`: `window.WAFunnel?.mount(...)`. With `shared/funnel.js` blocked or lost, the top-level call threw,
+  `run()` never ran and the loading words stayed for ever. Test: `tools/check-film-links.mjs`. `rain-window/scene.js` has the same
+  unguarded call on `main` and is left as it is.
