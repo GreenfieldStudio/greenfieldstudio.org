@@ -21,7 +21,7 @@ const FALL_K = fallRatios();
 // swing GAIN times larger: a candle's bounce off the walls moves more than the flame's own light on a nearby surface).
 const ROOM = { TAPS: [0, 0.075, 0.15, 0.225, 0.3], GAIN: 1.6, MIN: 0.85, MAX: 1.15 };
 
-// Rain on the arched window, a quiet room tone, now and then the candle's soft sputter (sound.js).
+// Rain on the arched window, soft wind, a quiet room tone, now and then the candle's soft sputter (sound.js).
 const sound = mountSound({ el: document.getElementById('sound'), worklet: 'sound.worklet.js', processor: 'wa-candlelit-study', seed: 'candlelit-study' });
 mountControls({ stage: document.getElementById('stage'), sound });
 mountMixer({ el: document.getElementById('sound'), sound, key: 'wa-mix-candlelit-study',
