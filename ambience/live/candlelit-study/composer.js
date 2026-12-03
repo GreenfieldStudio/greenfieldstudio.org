@@ -20,6 +20,7 @@ export const MAJOR = [0, 2, 4, 5, 7, 9, 11];
 export const TONICS = [{ name: 'D dorian', root: 2, w: 4 }, { name: 'A aeolian', root: 9, w: 2 }, { name: 'G mixolydian', root: 7, w: 2 }, { name: 'C ionian', root: 0, w: 2 }];
 export const BPM_LO = 48, BPM_HI = 62;
 export const BASS_LO = 33, BASS_HI = 45; // A1 .. A2 (the root)
+export const BASS_VEL = 0.108, TENTH_AT = 0.9, INNER_FROM = 1.0; // the start of a chord (WR-1913)
 export const INNER_LO = 60, INNER_HI = 74; // C4 .. D5: the inner voices stay out of the bass's octaves
 export const MEL_LO = 67, MEL_HI = 84; // G4 .. C6
 const T_WEIGHT = [0.05, 1.2, 1.6, 2.6, 1.6, 1.8, 2.0]; // weight of a root move of 0..6 scale steps up (6 = a step down)
@@ -150,10 +151,11 @@ export class Composer {
       this.bass = root;
       const tenth = root + 12 + ((pcs.third - pcs.root + 12) % 12), fifth = root + 7;
       // two notes a chord, about equally loud (piano.js levels them by the ear's curve): the root, then a rolled tenth, an
-      // open fifth or the octave
-      const pat = Math.floor(rv.next() * 3), bv = 0.18 * arch;
+      // open fifth or the octave. WR-1913, a softer chord change: BASS_VEL, the tenth TENTH_AT s later, the inner voices from
+      // INNER_FROM beats on.
+      const pat = Math.floor(rv.next() * 3), bv = BASS_VEL * arch;
       events.push({ t: c0 + rv.range(-0.01, 0.01), midi: root, vel: bv, role: 'bass' });
-      if (pat === 0) events.push({ t: c0 + 0.22, midi: tenth, vel: bv * 0.9, role: 'bass' });
+      if (pat === 0) events.push({ t: c0 + TENTH_AT, midi: tenth, vel: bv * 0.9, role: 'bass' });
       else if (pat === 1) events.push({ t: c0 + beat * 2 + rv.range(-0.02, 0.02), midi: fifth, vel: bv * 0.9, role: 'bass' });
       else events.push({ t: c0 + beat * 4 + rv.range(-0.02, 0.02), midi: root + 12, vel: bv * 0.9, role: 'bass' });
 
@@ -162,9 +164,10 @@ export class Composer {
       const patterns = [[0, 1, 2, 1], [0, 2, 1, 2], [0, 1, 2, 1, 2, 1], [2, 1, 0, 1], [0, 2, 1, 0, 2, 1], [1, 0, 2, 1]];
       const order = patterns[Math.floor(rv.next() * patterns.length)], step = rt.next() < 0.5 ? 1.5 : 1;
       let k = 0;
-      for (let x = 0.5; x < nb - 0.2; x += step, k++) {
-        const v = this.inner[order[k % order.length] % this.inner.length];
-        events.push({ t: c0 + x * beat + rt.range(-0.02, 0.02), midi: v, vel: (0.28 + 0.03 * Math.cos(k * 1.3)) * arch, role: 'inner' });
+      for (let x = INNER_FROM; x < nb + 0.3; x += step, k++) {
+        const v = this.inner[order[k % order.length] % this.inner.length], late = rt.range(-0.02, 0.02);
+        // (a place past the chord's end still draws its timing, so tempo and chord lengths are those of before WR-1913)
+        if (x < nb - 0.2) events.push({ t: c0 + x * beat + late, midi: v, vel: (0.28 + 0.03 * Math.cos(k * 1.3)) * arch, role: 'inner' });
       }
 
       // melody: soft, a little late, on chord tones at the strong beats

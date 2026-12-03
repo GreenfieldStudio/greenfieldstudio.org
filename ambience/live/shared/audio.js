@@ -113,7 +113,7 @@ export function mountSound({ el, worklet, processor, seed, volume = DEFAULT_VOLU
 
   // The tap handler; also the space key (controls.js) through api.toggle(), so it runs inside a user gesture.
   async function toggle() {
-    if (st.starting) return;
+    if (st.starting || st.night?.tap()) return;
     try {
       if (!st.on) {
         st.starting = start(); await st.starting;
@@ -127,7 +127,7 @@ export function mountSound({ el, worklet, processor, seed, volume = DEFAULT_VOLU
       st.on = false;
       say('Sound could not start in this browser.');
       st.error = String(e && e.message || e);
-    } finally { st.starting = null; }
+    } finally { st.starting = null; st.night?.changed(); }
   }
   btn.addEventListener('click', toggle);
   slider.addEventListener('input', () => {
@@ -138,6 +138,7 @@ export function mountSound({ el, worklet, processor, seed, volume = DEFAULT_VOLU
   const api = {
     supported: true,
     toggle,
+    night: (make) => { st.night = make({ st, btn, say }); }, // study: night.js
     // "Pause all" stops sound too (the hidden-tab rule keeps it playing otherwise).
     async suspend() { st.pausedAll = true; clearTimeout(st.idleTimer); if (st.ctx) await st.ctx.suspend(); },
     async resume() { st.pausedAll = false; if (st.ctx && st.on) await st.ctx.resume(); },

@@ -139,3 +139,12 @@ Changed here only, to port back to web-ambient before the next take-in:
 - `candlelit-study/scene.js`: `window.WAFunnel?.mount(...)`. With `shared/funnel.js` blocked or lost, the top-level call threw,
   `run()` never ran and the loading words stayed for ever. Test: `tools/check-film-links.mjs`. `rain-window/scene.js` has the same
   unguarded call on `main` and is left as it is.
+
+# Candlelit Study sleep timer, sleep screen and piano fixes, 2026-12-03 (WR-1913)
+
+From web-ambient branch `claude/wr1913-study-sleep` (PR https://github.com/GreenfieldStudio/web-ambient/pull/9).
+
+- Copied: `candlelit-study/night.js` (new), `piano.js`, `composer.js`. By hand: two lines in `candlelit-study/scene.js` and the `night`
+  hook in `shared/audio.js` (the website's copy is newer: do not copy it from web-ambient).
+- Weight: `night.js` is requested after `load`; the study page measured 305 KB (phone) of 320 in `tools/audit.mjs`.
+- New for a visitor: a 45 minute sleep timer is chosen on every visit (not stored).
