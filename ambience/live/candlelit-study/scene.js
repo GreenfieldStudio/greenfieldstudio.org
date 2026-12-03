@@ -1931,6 +1931,7 @@ window.WA_STUDY = { candle, layout, stats: () => sim.stats(), beads: () => sim.b
 run({
   canvas: document.getElementById('scene'),
   layers: {},   // the exterior's clocks are in exterior.js (several waves per layer), not one wrapped phase each
+  phoneScale: 0.6,   // WR-1895: the composite is heavy per pixel
   init(ctx) {
     const gl = ctx.gl;
     const mapOk = plasterSupported(gl);
