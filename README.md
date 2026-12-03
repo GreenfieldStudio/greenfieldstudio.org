@@ -204,7 +204,8 @@ The look is **Surveyed Green**, the studio's identity from the YouTube banner (p
 - The only signature motion is the dotted shot drawing itself once, off under reduced motion.
   Its geometry is generated: `node tools/gen-survey.mjs wide|tall|miss` (evenly spaced by arc length).
 - Loops start only when on screen, after page load, and never under reduced-motion or Save-Data.
-- Budget: each page ≤ 300 KB at `load`, before anyone presses Play (`npm run audit` enforces it).
+- Budget: each page ≤ 300 KB at `load`, before anyone presses Play (`npm run audit` enforces it). One exception: the
+  Candlelit Study live scene may take 320 KB, for the still picture it shows from the first paint.
 - One third party on page load: the Cloudflare visitor counter, added at deploy time (see *How
   publishing works*). YouTube only after someone presses play on a film. Fonts, media and film
   thumbnails are served from this domain.

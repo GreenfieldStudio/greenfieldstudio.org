@@ -13,6 +13,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runInNewContext } from 'node:vm';
 import * as lib from './lib/film-pages.mjs';
 import { renderFilmPage, worldLink, WORLD_LINKS } from './lib/film-pages.mjs';
 
@@ -148,6 +149,61 @@ test('the study scene goes on when shared/funnel.js did not load, and mounts its
   const mounted = [];
   run({ WAFunnel: { mount: (...a) => mounted.push(a) } }, doc);
   assert.deepEqual(mounted.map((a) => a.slice(0, 2)), [['card', 'candlelit-study']]);
+});
+
+// the study's loading guard (WR-1895), run as the browser runs it, on a fake page and a fake second timer
+function loadGuard() {
+  const msg = { textContent: '' }, winOn = {}, canvasOn = {};
+  let tick = () => {};
+  const canvas = { addEventListener: (k, f) => { canvasOn[k] = f; } };
+  const document = { hidden: false, getElementById: (id) => (id === 'scene' ? canvas : { getElementsByClassName: () => [msg] }) };
+  const window = { document, location: { origin: 'https://example.test' }, addEventListener: (k, f) => { winOn[k] = f; },
+    setInterval: (f) => { tick = f; return 1; }, clearInterval: () => {} };
+  runInNewContext(readFileSync(join(ROOT, 'ambience/live/candlelit-study/loadguard.js'), 'utf8'), { window });
+  return {
+    msg, canvasOn,
+    failedScript: (path) => winOn.error({ target: { src: `https://example.test/ambience/live/${path}` } }),
+    health: (h) => { window.WA = { health: () => ({ firstFrameMs: null, errors: [], gated: false, running: true, ...h }) }; },
+    seconds: (n) => { for (let i = 0; i < n; i++) tick(); },
+  };
+}
+
+test('a blocked shared/funnel.js, which the study runs without, is not reported as a picture that did not load', () => {
+  const g = loadGuard();
+  g.failedScript('shared/funnel.js');
+  assert.equal(g.msg.textContent, '');
+  g.health();
+  g.seconds(30);
+  assert.match(g.msg.textContent, /Still building/);
+  for (const needed of ['candlelit-study/scene.js', 'shared/core.js']) {
+    const f = loadGuard();
+    f.failedScript(needed);
+    assert.match(f.msg.textContent, /did not load/, needed);
+  }
+});
+
+test('while the study\'s graphics context is lost, the runtime\'s own words stay', () => {
+  const g = loadGuard();
+  g.health();
+  g.seconds(31);
+  g.canvasOn.webglcontextlost();
+  g.msg.textContent = 'the runtime\'s words';
+  g.health({ running: false });
+  g.seconds(60);
+  assert.equal(g.msg.textContent, 'the runtime\'s words');
+  g.canvasOn.webglcontextrestored({ stopImmediatePropagation: () => assert.fail('one loss is rebuilt') });
+  g.health();
+  g.msg.textContent = '';
+  g.seconds(1);
+  assert.match(g.msg.textContent, /Still building/);
+  // a second loss before the first picture is still said, and not rebuilt
+  g.canvasOn.webglcontextlost();
+  g.health({ running: false });
+  g.seconds(1);
+  assert.match(g.msg.textContent, /stopped twice/);
+  let stopped = false;
+  g.canvasOn.webglcontextrestored({ stopImmediatePropagation: () => { stopped = true; } });
+  assert.ok(stopped);
 });
 
 test('the privacy page and its sitemap date are not older than its live-scene line', () => {
