@@ -79,6 +79,9 @@ test('check-security-txt accepts a date inside the year and refuses bare, dotted
       assert.equal(r.status, 1, bad);
       assert.match(r.stderr, /is not a date and time/, bad);
     }
+    for (const impossible of ['2027-02-29T00:00:00Z', '2027-04-31T00:00:00+07:00', '2027-06-01T24:00:00Z']) {
+      assert.match(run(`Expires: ${impossible}`).stderr, /is not a date and time/, impossible);
+    }
     assert.match(run('Expires: 2020-01-01T00:00:00Z').stderr, /expired on/);
     assert.match(run(`Expires: ${soon}\nExpires: ${soon}`).stderr, /2 Expires lines/);
     assert.match(run('').stderr, /0 Expires lines/);

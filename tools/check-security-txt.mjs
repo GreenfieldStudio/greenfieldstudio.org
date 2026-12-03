@@ -17,6 +17,13 @@ export const WARN_DAYS = 90;
 const CONTACT = 'mailto:greenfieldstudiodev@gmail.com';
 const CANONICAL = 'https://greenfieldstudio.org/.well-known/security.txt';
 
+/** Date.parse rolls an impossible day or hour over (29 February 2027 reads as 1 March), so the written date and time must read back unchanged. */
+const onCalendar = (stamp) => {
+  const written = stamp.slice(0, 19);
+  const t = Date.parse(`${written}Z`);
+  return !Number.isNaN(t) && new Date(t).toISOString().slice(0, 19) === written;
+};
+
 /** { problems: [...], warnings: [...] } for the file's text at the time `now`. */
 export function judge(text, now) {
   const problems = [], warnings = [];
@@ -25,7 +32,7 @@ export function judge(text, now) {
   if (!fields('Canonical').includes(CANONICAL)) problems.push(`no "Canonical: ${CANONICAL}" line`);
   const expires = fields('Expires');
   if (expires.length !== 1) problems.push(`${expires.length} Expires lines; exactly one is needed`);
-  else if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/.test(expires[0]) || Number.isNaN(Date.parse(expires[0]))) problems.push(`Expires "${expires[0]}" is not a date and time like 2027-01-31T00:00:00Z`);
+  else if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/.test(expires[0]) || Number.isNaN(Date.parse(expires[0])) || !onCalendar(expires[0])) problems.push(`Expires "${expires[0]}" is not a date and time like 2027-01-31T00:00:00Z`);
   else {
     const days = (Date.parse(expires[0]) - now) / 86400000;
     if (days <= 0) problems.push(`expired on ${expires[0]}`);
