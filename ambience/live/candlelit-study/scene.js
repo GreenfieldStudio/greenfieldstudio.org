@@ -1,22 +1,17 @@
 // Candlelit Study: a pillar candle on a wooden desk in front of a rainy arched window, at night.
-// Three passes per frame: (1) the night exterior seen through the window (sky, conifers, mist, distant rain) into a
-// small target in window-local coordinates; (2) the rain drops on the glass from rain-window/drops.js (beads, sliding
-// heads, trails), simulated in window-local units, into a height target the size of the window; (3) composite at full
-// res: plaster wall and walnut desk lit by the candle (inverse-square falloff, the pillar's own shadow on the desk, wax
-// glow), the arched window (deep reveal, wooden frame, mullion and transom, drops refracting the exterior and catching
-// the flame), the pillar with a molten pool whose highlight follows the flame, the flame itself and a smooth halo.
-// The outside's clocks (sky, tree sway, distant rain) are sums of waves with incommensurate periods (exterior.js, WR-1876).
-// The flame comes from candle.js (random access).
+// Three passes per frame: (1) the night exterior into a small window-local target; (2) the rain drops on the glass
+// (rain-window/drops.js) into a height target the size of the window; (3) the composite at full res: wall, desk, window, pillar,
+// flame and halo. The outside's clocks are sums of incommensurate waves (exterior.js, WR-1876). The flame comes from candle.js.
 import { run } from '../shared/core.js';
 import { program, fullscreenTriangle, FULLSCREEN_VS, renderTarget, glCount } from '../shared/gl.js';
 import { rng } from '../shared/prng.js';
 import { startOffset } from '../shared/clock.js';
 import { createRain, FLOATS_PER_INSTANCE, PX } from '../rain-window/drops.js';
 import { createCandle, layout, studyRain, SCALE, MOTES, motesAt, BOOKS, BOOK_DEPTH_K, STEAM, steamAt, REVEAL,
-  deskShadowR, meltDrop, poolAt, dripsAt, DRIPS, STUDY, LEAF, studyAt, leafPoly, penPoint, setPoems } from './candle.js';
+  deskShadowR, meltDrop, poolAt, dripsAt, DRIPS, DESK_PROPS, DEPTH_K0, deskDepthK, LIP_H, SHELF, STUDY, LEAF, studyAt, leafPoly, penPoint, setPoems } from './candle.js';
 import { ATLAS, rasterPoem, buildAtlas } from './hand.js';
 import { exteriorPhases, fallRatios, BOKEH, REFL, bokehLevels, spillLevel, boltAt } from './exterior.js';
-import { PLASTER_URL, PLASTER_UNIT, plasterSupported, withPlaster, loadPlaster } from './plaster.js';
+import { PLASTER_URL, PLASTER_UNIT, plasterSupported, withPlaster, loadPlaster, afterLoad } from './plaster.js';
 import { mountSound } from '../shared/audio.js';
 import { mountControls } from '../shared/controls.js';
 import { mountMixer } from '../shared/mixer.js';
@@ -40,7 +35,8 @@ precision highp float;
 precision mediump float;
 #endif
 `;
-const NOISE = `float hash2(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+const NOISE = `float ssd(float a, float b, float x) { return 1.0 - smoothstep(b, a, x); }   // a fall from a down to b (a > b): GLSL leaves smoothstep undefined when edge0 >= edge1
+float hash2(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float noise(vec2 p) {
   vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(hash2(i), hash2(i + vec2(1.0, 0.0)), f.x), mix(hash2(i + vec2(0.0, 1.0)), hash2(i + vec2(1.0, 1.0)), f.x), f.y);
@@ -94,14 +90,12 @@ float conifers(vec2 p, float cell, float base, float hmin, float hmax, float see
 }
 void main() {
   vec2 p = vec2(vUv.x * uAspect, vUv.y);
-  // WR-1876: no exterior cycle repeats within 10 h. The clouds drift on three circles (periods 2143, 3749, 4472 s), the trees
-  // sway on four waves and the streaks fall in four classes (exterior.js holds the periods and the closest-return rule).
+  // WR-1876: no exterior cycle repeats within 10 h (exterior.js holds the periods and the closest-return rule).
   vec3 sk = TAU * uSkyF;
   float cA = (cos(sk.x) + 0.6 * cos(sk.y) + 0.4 * cos(sk.z)) * 0.5, sA = (sin(sk.x) + 0.6 * sin(sk.y) + 0.4 * sin(sk.z)) * 0.5;
   vec4 sw = TAU * uSwayF;
-  // WR-1552 (owner Dec 2): a night with depth. A moonlit sky behind thin cloud, then four layers of land from far to near,
-  // each darker and clearer than the one behind it and each melting into mist at its foot: far hills, far conifers, near
-  // hills, near conifers; a few far-off lit windows and out-of-focus lamps; fine rain hanging in the air (two layers).
+  // WR-1552: a night with depth: a moonlit sky behind thin cloud, four layers of land (each darker and clearer, melting into mist),
+  // far lit windows and lamps, fine rain in the air.
   vec3 hor = vec3(0.235, 0.265, 0.345), zen = vec3(0.055, 0.072, 0.140);
   vec3 col = mix(hor, zen, pow(smoothstep(0.28, 1.0, p.y), 0.85));
   vec2 mp = vec2(0.64 * uAspect, 0.79);                      // the moon, behind the cloud
@@ -126,7 +120,7 @@ void main() {
   vec3 haze = vec3(0.23, 0.26, 0.33);
   // Far hills: a long soft ridge, the most hazed layer.
   float r1 = 0.40 + 0.075 * (fbm(vec2(p.x * 2.3, 2.0)) - 0.5) * 2.0 + 0.012 * sin(p.x * 11.0);
-  float fog1 = smoothstep(r1, r1 - 0.14, p.y);
+  float fog1 = ssd(r1, r1 - 0.14, p.y);
   col = mix(col, mix(vec3(0.150, 0.175, 0.235), haze, 0.35 + 0.5 * fog1), 1.0 - smoothstep(r1 - 0.003, r1 + 0.003, p.y));
   // Far conifers on the hills.
   float farRow = conifers(p, 0.04, r1 - 0.12 + 0.02 * fbm(vec2(p.x * 2.0, 1.0)), 0.06, 0.15, 11.0, sway * 0.3, 0.005);
@@ -140,7 +134,7 @@ void main() {
   vec2 ld = (p - lp) * vec2(1.0, 1.4);
   col += vec3(1.0, 0.66, 0.30) * step(0.70, lh) * (0.85 * exp(-dot(ld, ld) * 9000.0) + 0.16 * exp(-dot(ld, ld) * 700.0));
   // Near hills, clearer and darker, with a mist bank between them and the far layer.
-  float fog2 = smoothstep(r2, r2 - 0.12, p.y);
+  float fog2 = ssd(r2, r2 - 0.12, p.y);
   col = mix(col, haze * 0.95, 0.34 * exp(-pow((p.y - r2 + 0.03) / 0.045, 2.0)) * (0.7 + 0.5 * fbm(vec2(p.x * 3.0 + 0.4 * sA, 2.0))));
   col = mix(col, mix(vec3(0.100, 0.125, 0.165), haze, 0.12 + 0.35 * fog2), 1.0 - smoothstep(r2 - 0.003, r2 + 0.003, p.y));
   // Near conifers: the darkest layer, in front.
@@ -255,12 +249,9 @@ uniform vec4 uMoteW[3];        // per layer: common wander x, y (cells), unused,
 uniform vec4 uMoteE[3];        // per layer: eddy 1 x, y, eddy 2 x, y (cells)
 ` + NOISE + `
 const vec3 FIRE = vec3(1.0, 0.62, 0.30);      // candle light, about 1,900 K
-// WR-1878 (owner Dec 2: "doesn't look realistic enough"; audit: wall rings 84 / 57 / 40 / 33 then 39 at 1100-1400 px, 10 % of the
-// frame under luma 20): the ambient is the moonlight through the window and nothing else, so it is 0.72x of the Dec 1 value and
-// bluer; the candle's pool carries the picture (the frame's mean luma stays 30-55 through it, not through a fill).
+// WR-1878: the ambient is the moonlight through the window and nothing else (0.72x of the Dec 1 value, bluer); the candle's pool carries the picture.
 const vec3 AMB = vec3(0.115, 0.130, 0.195);   // cool night ambient (blue floor, L-0017)
-// WR-1881: the glass is a dim blue-grey light, about 1/8 of the flame's warm light where it lands (sill, jamb, desk's left half, candle's
-// window-side rim); each place has its strength, uSpill flickers all on their own clock (tools/study_window_test.mjs: sill 8-20 %, hue).
+// WR-1881: the glass is a dim blue-grey light (about 1/8 of the flame's where it lands); uSpill flickers on its own clock.
 const vec3 SPILL_COL = vec3(0.50, 0.63, 0.90);
 const float SPILL_REVEAL = 0.20, SPILL_SILL = 0.34, SPILL_DESK = 0.36, SPILL_RIM = 0.45, SPILL_SHEEN = 0.045;
 // Half the albedo is neutralised first, else cool light on cream or brown comes out grey (wet stone, varnish and wax mirror the pane).
@@ -297,10 +288,98 @@ float archSD(vec2 p) {
 }
 float boxSD(vec2 q, vec2 b) { vec2 d = abs(q) - b; return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0); }
 vec2 flameC() { return vec2(uCandle.x + 0.5 * uFl.x, uFlame.w); }
-// Dust motes in the air (QD 2026-10-27 fix 7), seen only where the candle lights them (soft inverse square, nothing
-// beyond 0.4 pane units). Per layer (far to near) a jittered grid with a speck in 45 % of the cells, each moved by the layer's
-// wander plus its own mix of the two eddies (candle.js motesAt); the near layer is larger, softer and fainter (out of
-// focus). Sizes in 1080p pixels: 0.6 / 0.9 / 1.5.
+// WR-1882: props on the desk. Height s over desk point (x, y) is drawn at (x, y + s); q = (x, 3 y) is the desk in metric units.
+// deskBox: one slab test of the pixel's ray against a rotated footprint gives the highest height inside. Returns (s, top 1 / side 0, normal in q); s < 0: miss.
+vec4 deskBox(vec2 pix, vec2 c, vec2 e, float ang, float h) {
+  vec2 a = vec2(pix.x - c.x, 3.0 * (pix.y - c.y));
+  float ca = cos(ang), sa = sin(ang);
+  vec2 A = vec2(ca * a.x + sa * a.y, -sa * a.x + ca * a.y);
+  vec2 D = vec2(-3.0 * sa, -3.0 * ca);
+  float lo = 0.0, hi = h, topF = 1.0;
+  vec2 nl = vec2(0.0);
+  for (int i = 0; i < 2; i++) {
+    float Ai = i == 0 ? A.x : A.y, Di = i == 0 ? D.x : D.y, ei = i == 0 ? e.x : e.y;
+    if (abs(Di) < 1e-4) {
+      if (abs(Ai) > ei) return vec4(-1.0, 0.0, 0.0, 0.0);
+    } else {
+      float t1 = (-ei - Ai) / Di, t2 = (ei - Ai) / Di;
+      lo = max(lo, min(t1, t2));
+      float th = max(t1, t2);
+      if (th < hi) { hi = th; topF = 0.0; nl = i == 0 ? vec2(sign(Di), 0.0) : vec2(0.0, sign(Di)); }
+    }
+  }
+  if (lo > hi) return vec4(-1.0, 0.0, 0.0, 0.0);
+  return vec4(hi, topF, ca * nl.x - sa * nl.y, sa * nl.x + ca * nl.y);
+}
+// The box's coordinates at the hit (along its length and depth, metric units from its centre).
+vec2 deskBoxLocal(vec2 pix, vec2 c, float ang, float s) {
+  vec2 a = vec2(pix.x - c.x, 3.0 * (pix.y - s - c.y));
+  float ca = cos(ang), sa = sin(ang);
+  return vec2(ca * a.x + sa * a.y, -sa * a.x + ca * a.y);
+}
+// Light on a side face: the flame (at Fq, height hc) by cosine over squared distance, plus the room's light Lamb.
+vec3 deskSideLight(vec3 Lamb, vec2 pix, float s, vec2 n, vec2 Fq, float hc) {
+  vec3 v = vec3(Fq.x - pix.x, Fq.y - 3.0 * (pix.y - s), hc - s);
+  float lam = max(dot(vec3(n, 0.0), v) / length(v), 0.0);
+  return Lamb * 0.95 + FIRE * uFl.z * 0.14 * lam / dot(v, v);
+}
+// WR-1882: a shelf under the print (the right wall was empty): plank, two brackets, four books and a brass pot (candle.js SHELF).
+const float SHELF_Y = ${gf(SHELF.Y)};
+const float SHELF_W = ${gf(SHELF.W)};
+// WR-1884: the shelf shares the sill's and the desk's horizon (candle.js deskDepthK): front face SHELF_T, top face SHELF_TD high.
+const float SHELF_T = ${gf(SHELF.THICK)};
+const float SHELF_TD = ${gf(deskDepthK(SHELF.Y) * SHELF.D)};
+const float SHELF_YB = SHELF_Y + ${gf(SHELF.BASE)} * SHELF_TD;
+const float SHELF_BD = ${gf(SHELF.BD)};
+const float DEPTH_K0 = ${gf(DEPTH_K0)};
+const float VPY0 = ${gf(REVEAL.VPY)};
+const float LIP_H = ${gf(LIP_H)};
+// A book on the shelf i (0..3): left edge from the plank's left end, width, height, lean (x per unit of height). candle.js SHELF.BOOKS.
+vec4 shelfBook(int i) {
+  return ${SHELF.BOOKS.map((b, i) => `i == ${i} ? vec4(${b.map((v) => gf(v)).join(', ')}) : `).join('')}vec4(0.0);
+}
+// A book's top face as a share of its height: its depth foreshortened at the height of its top.
+float shelfTF(vec4 b) { return (VPY0 - SHELF_YB - b.z) * DEPTH_K0 * SHELF_BD / b.z; }
+// Coverage (0..1) of the books and the pot at p, for a plank whose left end is sx0.
+float shelfCover(vec2 p, float sx0) {
+  float yb = SHELF_YB;
+  float cov = 0.0;
+  for (int i = 0; i < 4; i++) {
+    vec4 b = shelfBook(i);
+    float hy = (p.y - yb) / b.z;
+    float lx = p.x - sx0 - b.x - b.w * (p.y - yb);
+    cov = max(cov, step(0.0, lx) * step(lx, b.y) * step(0.0, hy) * step(hy, 1.0 + shelfTF(b)));
+  }
+  float hp = (p.y - yb) / ${gf(SHELF.POT.h)};
+  float rp = 0.019 + 0.011 * sin(clamp(hp, 0.0, 1.0) * 2.6 + 0.2) - 0.006 * smoothstep(0.75, 1.0, hp);
+  cov = max(cov, step(abs(p.x - sx0 - ${gf(SHELF.POT.x)}), rp) * step(0.0, hp) * step(hp, 1.0));
+  return cov;
+}
+// A prop's shade (footprint: box e rounded by rr; rr = e a disc): a contact line round its foot and the light's (Fq, height hc) shadow
+// thrown away from it, longer and softer the farther the light.
+float deskPropShade(vec2 pix, vec2 c, vec2 e, float ang, float rr, float h, vec2 Fq, float hc) {
+  vec2 a0 = vec2(pix.x - c.x, 3.0 * (pix.y - c.y));
+  vec2 cd = vec2(c.x, 3.0 * c.y) - Fq, away = normalize(cd + vec2(1e-4));
+  float len = min(h * length(cd) / max(hc - h, 0.03), 0.06);
+  float ca = cos(ang), sa = sin(ang);
+  float sdc = 1e3, sd0 = 1e3;
+  for (int i = 0; i < 4; i++) {
+    vec2 a = a0 - away * len * float(i) / 3.0;
+    vec2 A = vec2(ca * a.x + sa * a.y, -sa * a.x + ca * a.y);
+    float sd = boxSD(A, e - rr) - rr;
+    if (i == 0) sd0 = sd;
+    sdc = min(sdc, sd);
+  }
+  return (1.0 - 0.55 * (1.0 - smoothstep(-0.002, 0.006 + 0.10 * len, sdc))) * (1.0 - 0.45 * exp(-max(sd0, 0.0) / 0.006));
+}
+// The same for a rod from a to b (screen coordinates on the desk), radius r.
+float capShade(vec2 pix, vec2 a, vec2 b, float r, float h, vec2 Fq, float hc) {
+  vec2 d = (b - a) * vec2(1.0, 3.0);
+  return deskPropShade(pix, 0.5 * (a + b), vec2(0.5 * length(d), r), atan(d.y, d.x), r, h, Fq, hc);
+}
+// Dust motes (QD 2026-10-27 fix 7), seen only where the candle lights them (inverse square, none beyond 0.4 pane units). Per layer a
+// jittered grid, a speck in 45 % of the cells, moved by the layer's wander plus its mix of two eddies (candle.js motesAt); the near
+// layer is larger, softer, fainter. Sizes in 1080p pixels: 0.6 / 0.9 / 1.5.
 vec3 motes(vec2 p, vec2 fc) {
   vec2 d = p - fc;
   float r2 = dot(d, d);
@@ -325,22 +404,19 @@ vec3 motes(vec2 p, vec2 fc) {
       }
     }
   }
-  return FIRE * uFl.z * 0.14 * (0.02 / (r2 + 0.02)) * smoothstep(0.16, 0.09, r2) * sum;   // WA19: 0.10 * 0.004 / (r2 + 0.004) read +5 grey, unseen
+  return FIRE * uFl.z * 0.14 * (0.02 / (r2 + 0.02)) * ssd(0.16, 0.09, r2) * sum;   // WA19: 0.10 * 0.004 / (r2 + 0.004) read +5 grey, unseen
 }
 // Candle light arriving at a wall point (the wall stands a little behind the candle: depth term 0.04), plus a broad
 // warm fill (light bounced off the desk and the near wall). Away from the candle the wall falls to a cool night grade:
 // bluer and darker towards the ceiling and the far corners (QD 2026-10-22 fix 1: the study's own mood).
 const vec3 FILL = vec3(1.0, 0.55, 0.24);
-// WR-1878: the wall's own night light, the flat floor under the candle's falloff: it was 0.28 / 0.225 / 0.205 (33 luma everywhere,
-// so the far wall never fell below the middle one); now a deep blue-brown of about a third the strength.
+// WR-1878: the wall's own night light (a deep blue-brown floor under the candle's falloff).
 const vec3 NIGHT = vec3(0.098, 0.104, 0.137);
 const float WALL_FIRE = 0.092;     // WR-1878: the flame's direct light on the wall, K in K / (r2 + 0.04) (was 0.045): 1 / d^2 with the flame 0.2 in front
 const float WALL_FILL = 0.17;      // and the warm bounce, narrower (was 0.30 over exp(-r2 / 0.22)): it is the pool's skirt, not a second ambient
 const float WALL_FILL_R = 0.14;
 const float RELIEF = 0.0065;   // height units to wall slope
-// WR-1860 (owner Dec 2: "wall texture looks too rough"): at the live tier (render scale 0.6-0.85) the Dec 1 relief read as
-// coarse crumbs with dark pits. The map's relief, the trowel and the fine read's relief and tone are all lower, so the
-// wall reads as a calm, fine plaster; the photographic look (same map, same tiles) stays.
+// WR-1860: a calmer, finer plaster at the live tier (lower relief and tone).
 const float PHOTO_RELIEF = 0.045;  // the photographic map's normal x, y to wall slope (WR-1552; 0.07 before WR-1860)
 const float PHOTO_TONE = 0.06;     // the map's tone detail to albedo, before the distance gain below (0.09 before WR-1860)
 const float PHOTO_MOTTLE = 0.07;   // the large read's tone to albedo: kept faint, at 0.48 its blotches read as damp or mould
@@ -348,9 +424,9 @@ const float MAP_TROWEL = 0.50;     // (0.70 before WR-1860)with the map, the pro
 const float WALL_SOFT = 0.8;       // WR-1879: mip bias of every read of the plaster map
 const float FINE_TILE = 0.30;     // the fine grain read's tile in frame heights: about 1.3 px per map texel, 2160 lines
 const float FINE_BIAS = 3.5;       // it keeps only what is finer than this many mip levels, so no blotches of its own
-const float FINE_GRAIN = 0.50;  // THE grain knob (owner Dec 2: "less grain"): the share of the fine read's strength, relief and tone together, kept on the far-right wall; 1.0 = the Dec 1 look, 0 = none
-const float FINE_SLANT = 0.50;  // the share of the fine read's lit relief (directional, reads as slanting strokes) kept on the far-right wall, on top of FINE_GRAIN; the tone grain has no direction
-const vec2 FINE_FADE = vec2(1.00, 1.40);   // wall x (frame heights) over which the grain changes from the Dec 1 level to FINE_GRAIN: the far-right wall has std to spare (tiles 9-18), the tiles by the candle and left of it sit at 6.5-8 against the gate of 6
+const float FINE_GRAIN = 0.50;  // THE grain knob (owner Dec 2: "less grain"): the share of the fine read kept on the far-right wall; 1.0 = the Dec 1 look
+const float FINE_SLANT = 0.50;  // the share of its lit (directional) relief kept there, on top of FINE_GRAIN
+const vec2 FINE_FADE = vec2(1.00, 1.40);   // wall x (frame heights) over which the grain changes from the Dec 1 level to FINE_GRAIN
 const float FINE_RELIEF = 0.47;    // its normal x, y to wall slope, lit by the candle (more read as combed streaks; 0.65 before WR-1860)
 const float FINE_TONE = 1.30;      // its tone detail to albedo (1.65 before WR-1860; at 1.10 the dimmest wall tile measured std 6.05, gate 6)
 const float FINE_UPPER = 0.45;     // extra grain on the dim upper wall, where the candle barely reaches
@@ -362,9 +438,7 @@ vec3 wallLight(vec2 p) {
   float grade = (1.0 - 0.30 * smoothstep(0.5, 1.0, p.y)) * (1.0 - 0.30 * smoothstep(0.4, 1.2, abs(d.x)));   // WR-1878: the ceiling and the far corners fall away (was 0.18 / 0.15)
   return NIGHT * grade * uRoom + FIRE * uFl.z * WALL_FIRE / (r2 + 0.04) + FILL * uFl.z * WALL_FILL * exp(-r2 / WALL_FILL_R);
 }
-// Trowelled lime plaster as relief, not as albedo (QD 2026-10-24 fix 1: fbm albedo read as smoke). Height: overlapping
-// a broad undulation, two layers of trowel swipes (soft-edged plateaus from thresholded noise, stretched and gently
-// curved) and fine sand. Crisper swipe edges pass the texture gate but read as rock with cracks (STATUS.md, Oct 24).
+// Trowelled lime plaster as relief, not as albedo (QD 2026-10-24 fix 1): a broad undulation, trowel swipes and fine sand.
 float plasterH(vec2 p) {   // QD10-1 rewrite: low-relief lime plaster, wide soft trowel sweeps, no thresholded plateaus
   vec2 q = p + 0.06 * vec2(noise(p * 2.3 + 4.0), noise(p * 2.3 + 9.0));
   vec2 a = mat2(0.94, 0.34, -0.34, 0.94) * q;
@@ -379,9 +453,8 @@ float plasterH(vec2 p) {   // QD10-1 rewrite: low-relief lime plaster, wide soft
 uniform sampler2D uPlaster;    // CC0 photographic plaster (plaster.js): R, G = surface normal x, y; B = tone detail
 uniform float uPlasterOn;      // 1 once the map has loaded; 0 draws the procedural grain as before
 #endif
-// The map read twice, at two sizes (tile and 1.34 tiles) and angles, blended by slow noise and rescaled to keep its
-// contrast, so the tile never shows as a repeat (L-0025). cut 1 subtracts each read's own coarser mip level and leaves
-// the fine grain only. Returns (normal x, normal y, tone detail), each about -1..1; zero without the map.
+// The map read twice (two sizes and angles, blended by slow noise: no visible repeat, L-0025); cut 1 keeps the fine grain only.
+// Returns (normal x, normal y, tone detail), each about -1..1; zero without the map.
 vec3 plasterPhoto(vec2 p, float tile, float cut) {
 #ifdef PLASTER_MAP
   mat2 turn = mat2(0.80, 0.60, -0.60, 0.80);
@@ -407,9 +480,8 @@ float plasterMottle(vec2 p) {
   return 0.0;
 #endif
 }
-// The same light as wallLight, seen by a bumped surface: the candle and its fill rake across the wall (the flame stands
-// 0.2 in front of it), so relief shows most where the light is low-angle; the night grade is soft room light from the
-// window side. cav darkens hollows. Each factor is 1.0 on a flat wall, so the mean picture stays as before.
+// The same light as wallLight, seen by a bumped surface (the flame stands 0.2 in front of the wall, so relief shows most where
+// the light is low-angle). cav darkens hollows. Each factor is 1.0 on a flat wall.
 vec3 wallLightN(vec2 p, vec3 n, float cav) {
   vec2 d = flameC() - p;
   float r2 = dot(d, d);
@@ -426,11 +498,8 @@ vec3 wallLightN(vec2 p, vec3 n, float cav) {
   float lift = 1.0 + 0.30 * side + 0.15 * sideL * smoothstep(0.55, 0.95, p.y);   // window light bounced back off the room (QD 2026-10-24 fix 5; WR-1878: 0.90 / 0.45 made the far wall brighter than the middle one)
   return (NIGHT * grade * lift * rn * uRoom + FIRE * uFl.z * WALL_FIRE / (r2 + 0.04) * rc + FILL * uFl.z * WALL_FILL * exp(-r2 / WALL_FILL_R) * rf) * cav;
 }
-// One leather-bound book seen from its spine (u along the spine, v across its thickness, both 0-1) under light L: a
-// rounded spine, two gilt bands, its own tint, and grain, rubbed gilt and sheen set by its roughness (QD 2026-10-24
-// fix 7: the stack read as identical slabs). Smooth leather shows a soft highlight where the spine turns to the flame.
-// The spine is rounded between the two boards (QD 2026-10-25 fix 6: flat slabs): lit like a half cylinder from above,
-// a dark hinge groove where it meets each board, the boards' edges a shade darker outside the grooves.
+// One leather-bound book seen from its spine (u along it, v across its thickness, 0-1) under light L: a rounded spine lit like a
+// half cylinder, two gilt bands, tint and grain, a sheen, a dark hinge groove at each board.
 vec3 bookSpine(vec2 p, float u, float v, vec3 leather, float rough, float seed, vec3 L) {
   leather *= 0.88 + 0.24 * hash2(vec2(seed, 1.7));
   float grain = noise(p * (220.0 + 160.0 * rough) + seed * 13.0);
@@ -446,9 +515,8 @@ vec3 bookSpine(vec2 p, float u, float v, vec3 leather, float rough, float seed, 
   float sheen = (1.0 - rough) * exp(-pow((v - 0.72) / 0.13, 2.0));
   return leather * L * (v > 0.9 ? 1.25 : 1.0) + FIRE * uFl.z * 0.05 * sheen;   // the top edge catches the light
 }
-// A book lying the other way round, its fore-edge to the viewer (u along it, v across its thickness): the two boards'
-// edges, the page block between them set back under the boards and hollowed (a rounded spine pushes the fore-edge in, so
-// its lower half faces up to the light), signatures as faint lines, a grubby band where thumbs open it (QD 2026-10-25 fix 6).
+// A book lying the other way round, its fore-edge to the viewer: two board edges, the hollowed page block set back between them,
+// signatures as faint lines, a grubby thumb band.
 vec3 bookFore(vec2 p, float u, float v, vec3 cloth, float seed, vec3 L) {
   if (v < 0.12 || v > 0.88) {
     cloth *= 0.90 + 0.10 * noise(p * 400.0 + seed * 7.0);
@@ -464,10 +532,7 @@ vec3 bookFore(vec2 p, float u, float v, vec3 cloth, float seed, vec3 L) {
   vec3 paper = vec3(0.60, 0.50, 0.34) * (0.92 + 0.16 * hash2(vec2(seed, 2.9)));   // aged, warm under the blue floor
   return paper * hollow * lines * thumb * L;
 }
-// WR-1552 item 6: the painting on the wall (owner Dec 2: bigger, a proper frame, something beautiful and fitting). A calm,
-// warm moonlit landscape drawn here from scratch: a veiled moon over soft cloud, two far ridges in haze, a still lake with the
-// moon's path and the ridges mirrored in it, a lone tree on the near bank. pu in -1..1 across the canvas (x right, y up);
-// wl is the lake's horizon. Colours are albedo (the wall light multiplies them), the palette of the room: amber and night blue.
+// WR-1552: the painting, a moonlit landscape. pu in -1..1 across the canvas; wl the lake's horizon. Colours are albedo.
 vec3 paintAir(vec2 pu, float wl) {
   vec3 sky = mix(vec3(0.86, 0.60, 0.36), vec3(0.15, 0.20, 0.31), smoothstep(wl, 1.0, pu.y) );
   sky = mix(sky, vec3(0.30, 0.34, 0.44), 0.35 * smoothstep(0.1, 0.8, pu.y));
@@ -478,8 +543,8 @@ vec3 paintAir(vec2 pu, float wl) {
   sky = mix(sky, vec3(1.0, 0.93, 0.76), 1.0 - smoothstep(0.085, 0.100, length(md)));                  // the moon
   float h1 = -0.10 + 0.13 * sin(pu.x * 2.1 + 0.5) + 0.05 * sin(pu.x * 5.3 + 1.0) + 0.02 * sin(pu.x * 13.0);
   float h2 = -0.28 + 0.09 * sin(pu.x * 1.7 + 2.0) + 0.04 * sin(pu.x * 6.1) + 0.015 * sin(pu.x * 17.0 + 2.0);
-  sky = mix(sky, vec3(0.34, 0.30, 0.34), smoothstep(0.012, -0.012, pu.y - h1) * 0.95);             // far ridge, in haze
-  sky = mix(sky, vec3(0.20, 0.19, 0.22), smoothstep(0.012, -0.012, pu.y - h2));                    // nearer ridge
+  sky = mix(sky, vec3(0.34, 0.30, 0.34), ssd(0.012, -0.012, pu.y - h1) * 0.95);             // far ridge, in haze
+  sky = mix(sky, vec3(0.20, 0.19, 0.22), ssd(0.012, -0.012, pu.y - h2));                    // nearer ridge
   sky = mix(sky, vec3(0.62, 0.50, 0.38), 0.45 * exp(-pow((pu.y - h2 + 0.02) / 0.05, 2.0)) * step(h2, pu.y));   // mist at its foot
   return sky;
 }
@@ -497,7 +562,7 @@ vec3 paintLandscape(vec2 pu, vec2 p) {
   }
   // the near bank on the left with its lone tree
   float bank = -0.60 + 0.13 * exp(-pow((pu.x + 0.62) / 0.50, 2.0)) + 0.03 * sin(pu.x * 5.0 + 1.0) - 0.20 * smoothstep(-0.2, 0.9, pu.x);
-  float inBank = smoothstep(0.010, -0.010, pu.y - bank);
+  float inBank = ssd(0.010, -0.010, pu.y - bank);
   c = mix(c, vec3(0.055, 0.060, 0.050) * (0.8 + 0.4 * fbm(pu * 14.0)), inBank);
   vec2 tb = vec2(-0.58, bank + 0.04);                                                                   // the tree's foot
   vec2 tq = pu - tb;
@@ -513,15 +578,13 @@ vec3 paintLandscape(vec2 pu, vec2 p) {
   c *= (0.92 + 0.16 * fbm(p * vec2(60.0, 36.0))) * (0.96 + 0.06 * noise(p * vec2(900.0, 800.0)));
   return c;
 }
-// WR-1552 item 5 (owner Dec 2: books and cup are hard to see): a soft warm pool of light on the right-hand end of the desk, as
-// if the candle's light came back off the plaster and the table: local (a gaussian about 0.2 wide), not a lift of the picture.
+// WR-1552 item 5: a soft warm pool (gaussian about 0.2 wide) on the desk's right end: the candle's light bounced back.
 vec3 sideFill(vec2 p) {
   vec2 d = (p - vec2(uBooks.x + 0.21, 0.145)) * vec2(1.0, 2.0);
   return FIRE * uFl.z * 0.17 * exp(-dot(d, d) / 0.09);   // WR-1878: 0.12 -> 0.17 so the books and the cup stay readable (owner Dec 2) now the ambient is 0.72x
 }
-// WR-1552 item 2: the open book's page height above the cover board at distance s from the gutter (0 = fold, 1 = fore-edge),
-// side -1 left page block, +1 right; v 0..1 front to back. The block dives to the bound fold, swells to a crest a little
-// out from it and settles towards the fore-edge; the left block is thicker (more read), the right front corner curls up.
+// WR-1552 item 2: the open book's page height at distance s from the gutter (0 fold .. 1 fore-edge), side -1 left, +1 right,
+// v 0..1 front to back: dives to the fold, crests a little out, settles; the left block is thicker, the right front corner curls.
 float pageZ(float s, float side, float v, float pb) {
   float g = 0.22 + 0.78 * smoothstep(0.0, 0.42, s) - 0.20 * smoothstep(0.45, 0.97, s);
   g *= side < 0.0 ? 1.06 : 0.92;
@@ -529,11 +592,8 @@ float pageZ(float s, float side, float v, float pb) {
   float rip = 0.012 * sin(v * 7.0 + s * 4.0) * smoothstep(0.1, 0.5, s);
   return pb * (g + curl + rip);
 }
-// WR-1869 round 2: the poem on a page (side +1 right, -1 left; s 0 fold .. 1 fore-edge; v 0..1 front to back; cell: the poem's cell in
-// the atlas, -1 none). The page's text area is a ${gf(STUDY.U_SPAN)} wide block from s ${gf(STUDY.U0)} (the left page runs the other way, towards the fold) and
-// from v ${gf(STUDY.V_BOT)} to ${gf(STUDY.V_TOP)}. prog: the right page's clock, line + fraction of the line (candle.js studyAt); a texel is ink once its own
-// line + time (B, G of the atlas) is behind it, so exactly what the pen has passed is written. wet: how far behind prog ink is still wet.
-// Returns (ink 0..1, sheen of wet ink 0..1, dryness 0 wet .. 1 dry); the colour of the ink is paperShade's.
+// WR-1869: the poem on a page (side +1 right, -1 left; s 0 fold .. 1 fore-edge; v 0..1 front to back; cell: atlas cell, -1 none),
+// a ${gf(STUDY.U_SPAN)} wide block from s ${gf(STUDY.U0)}, v ${gf(STUDY.V_BOT)} to ${gf(STUDY.V_TOP)}. A texel is ink once the pen (prog) has passed it. Returns (ink, wet sheen, dryness).
 vec3 pageInk(float side, float s, float v, float cell, float prog, float wet) {
 #ifdef POEM_MAP
   float a = side > 0.0 ? (s - ${gf(STUDY.U0)}) / ${gf(STUDY.U_SPAN)} : (${gf(STUDY.U0 + STUDY.U_SPAN)} - s) / ${gf(STUDY.U_SPAN)};
@@ -542,7 +602,7 @@ vec3 pageInk(float side, float s, float v, float cell, float prog, float wet) {
   vec2 q = clamp(vec2(a, tv), vec2(0.0015), vec2(0.9985));
   vec4 t = texture2D(uPoem, (vec2(mod(cell + 0.5, ${gf(ATLAS.COLS)}) - 0.5, floor((cell + 0.5) / ${gf(ATLAS.COLS)})) + q) / vec2(${gf(ATLAS.COLS)}, ${gf(ATLAS.ROWS)}));
   float key = floor(t.b * 255.0 / 32.0) + t.g;
-  float rev = 1.0 - smoothstep(prog - 0.0035, prog + 0.0035, key);
+  float rev = (1.0 - smoothstep(prog - 0.0035, prog + 0.0035, key)) * smoothstep(0.0, 0.0035, prog);
   float behind = max(prog - key, 0.0);
   float fresh = exp(-behind / max(wet, 1e-3)) * step(prog, 90.0);
   float ink = t.r * rev * (0.80 + 0.20 * t.a);
@@ -554,16 +614,15 @@ vec3 pageInk(float side, float s, float v, float cell, float prog, float wet) {
 // WR-1860 / WR-1869: the lit paper of a page or of the turning leaf, with the marks laid on it (mk: ink, glow), n the visible face's
 // normal (x, up, depth), ldn the unit vector to the flame, nearB its inverse-square strength. The leaf and the page use this one
 // function, so a leaf that has not lifted yet is the page it lies on.
+// WR-1883: the leaves close on the board at the fore-edge (s 0.915..0.945); w 1 on a page at rest, the turning leaf fades it with the turn.
+float foreEdge(float s, float w) { return 1.0 - 0.40 * w * smoothstep(0.915, 0.945, s); }
 vec3 paperShade(float bs, float bside, float v, vec3 n, vec3 ldn, float nearB, vec2 p, vec3 mk) {
   float lam = smoothstep(-0.30, 0.95, dot(n, ldn));   // WR-1860: a soft ramp, not a hard clamp: the clamp drew a vertical shade edge on the right page
-  // WR-1860 (owner Dec 2: the pages look hatched): 24 hard-edged text rows were 3 px apart at the live tier and
-  // beat into a hatch. Now 11 soft rows (about 7 px), faint, with soft word breaks, so the sheet's own shading
-  // carries the picture: a curved leaf, brightest where it turns to the flame, falling off into the fold and
-  // towards its outer edge and back.
+  // WR-1860: 11 soft text rows (about 7 px), faint, so the sheet's own shading carries the picture (24 hard rows beat into a hatch).
   float row = fract(v * 11.0);
   float lineM = smoothstep(0.22, 0.50, row) * (1.0 - smoothstep(0.50, 0.78, row));
   float word = smoothstep(0.25, 0.60, noise(vec2(bs * 14.0 + bside * 3.0, floor(v * 11.0) * 3.7)));
-  float margin = smoothstep(0.12, 0.20, bs) * smoothstep(0.88, 0.80, bs) * smoothstep(0.08, 0.16, v) * smoothstep(0.92, 0.84, v);
+  float margin = smoothstep(0.12, 0.20, bs) * ssd(0.88, 0.80, bs) * smoothstep(0.08, 0.16, v) * ssd(0.92, 0.84, v);
   vec3 paper = vec3(0.78, 0.69, 0.52) * (0.95 + 0.06 * noise(p * 300.0)) * (1.0 - 0.07 * lineM * word * margin);
   // WR-1869 round 2: iron-gall ink: black-brown while it is wet, drying to a warm brown (mk.z 0 wet .. 1 dry), soaked into the paper
   paper = mix(paper, mix(vec3(0.012, 0.009, 0.009), vec3(0.17, 0.105, 0.062), mk.z) * (0.9 + 0.2 * noise(p * 600.0)), clamp(mk.x, 0.0, 1.0) * 0.96);
@@ -577,11 +636,8 @@ vec3 paperShade(float bs, float bside, float v, vec3 n, vec3 ldn, float nearB, v
     + FIRE * uFl.z * 0.10 * rimB * lam * nearB * 6.0
     + vec3(1.0, 0.80, 0.50) * mk.y * (0.025 + 0.22 * nearB * lam);   // the wet sheen of the ink just laid: a faint glint of the flame, the ink itself stays the darkest
 }
-// WR-1865 (owner Dec 2: the three books "look sideways ... 2D, like inside a bookshelf"): the stack is three boxes lying on the desk
-// (candle.js BOOKS), seen from a camera a little above it like the open book: screen y = height z + depth d / ${BOOK_DEPTH_K}. Each
-// pixel's ray runs in the plane x = const (z falls by 1 for every ${BOOK_DEPTH_K} of depth), meets each box's footprint (a rotated
-// rectangle) and its top plane, and the nearest hit wins: the top cover, the long front edge or an end, each with its own
-// shading and a contact shade where one book lies on the next. candle.js stackHit is the same test in JS (tools/study_look_test.mjs).
+// WR-1865: the stack is boxes on the desk (candle.js BOOKS): screen y = height z + depth d / ${BOOK_DEPTH_K}. Each pixel's ray meets
+// each box's footprint and top plane; the nearest hit wins. candle.js stackHit is the same test in JS.
 struct Bk { vec2 c; vec2 h; vec2 cs; float zb; float zt; float spine; };   // centre, half sizes, (cos, sin) of the yaw, z range, spine end (0 front, 3 left)
 Bk bkGet(int k) {
 ${BK_GLSL}
@@ -689,10 +745,9 @@ vec4 bkShade(vec2 p) {
 const float RV_S = ${gf(REVEAL.S)};
 const float RV_VPY = ${gf(REVEAL.VPY)};
 vec2 glassP(vec2 p) { vec2 vp = vec2(0.5 * uAspect, RV_VPY); return vp + (p - vp) / (1.0 - RV_S); }
-// What the pixel p shows inside the wall's opening but outside the glass-plane opening: the reveal, the tunnel's own surface
-// (the sill's top, the left jamb, the arch). The ray through p meets the opening's edge at some depth lam (found by bisection:
-// the edge is archSD = 0 of the point vp + (p - vp) / (1 - lam)); its normal is the edge's inward direction, lit from the flame
-// by the Lambert term, darker the deeper it lies, with the sky's cool light near the glass.
+// What p shows inside the wall's opening but outside the glass-plane opening: the reveal (sill top, left jamb, arch). The ray through p
+// meets the opening's edge at depth lam (bisection: archSD = 0 of vp + (p - vp) / (1 - lam)); lit from the flame by Lambert, darker
+// the deeper it lies, with the sky's cool light near the glass.
 vec3 revealCol(vec2 p, vec3 plaster) {
   vec2 vp = vec2(0.5 * uAspect, RV_VPY);
   float lo = 0.0, hi = RV_S;
@@ -718,9 +773,8 @@ vec3 revealCol(vec2 p, vec3 plaster) {
   c += spillLit(alb, uSpill * SPILL_REVEAL * (0.30 + 0.70 * t) * (0.55 + 0.45 * stone));
   return c;
 }
-// WR-1879: the finish's numbers. BLOOM: the glare's share of the flame's brightness at its centre, falling over BLOOM_R (pane units,
-// 0.185 = 200 px at 1080p); VIGNETTE: the corners lose 0.35 * 0.5 = 17 %; FILM_NOISE: the std of the shadow noise as a share of full
-// scale (2 % = 5 levels; tools/study_realism_test.mjs gates 1.5-2.5 % on two stills of one tier).
+// WR-1879: the finish: BLOOM the glare's share of the flame at its centre over BLOOM_R (0.185 = 200 px at 1080p), VIGNETTE (corners
+// lose 17 %), FILM_NOISE the shadow noise std (study_realism_test gates 1.5-2.5 %).
 const float BLOOM = 0.07, BLOOM_R = 0.185, VIGNETTE = 0.35, FILM_NOISE = 0.024;
 // A filmic response: the toe sinks the darkest tones a little (to 0.86x), the shoulder rolls everything above 0.58 off towards 1
 // (no clipped orange: a bright pool goes cream) and a bright highlight loses a third of its saturation, as on film.
@@ -814,6 +868,68 @@ void main() {
       col = surf * wallLight(p) * 1.35;
     }
   }
+  // WR-1882: the shelf (shelfCover above). The flame is below it: the front face and the spines are lit, the top face only by the room.
+  {
+  float sx0 = uAspect - SHELF_W;
+  if (sx0 > uWin.z + ${gf(REVEAL.HORN + 0.012)} && p.x > sx0 - 0.03 && p.y > SHELF_Y - 0.20 && p.y < SHELF_Y + 0.19) {   // portrait: no wall for it right of the sill
+    vec2 awayS = normalize(vec2(sx0 + 0.15, SHELF_Y) - fc);
+    // two lights, two shadows on the wall: the flame's (warm light blocked, the cool fill stays) grows longer and softer with distance,
+    // the moon's falls to the right from the window (cool light blocked, the warm stays)
+    float shS = max(shelfCover(p - awayS * 0.009, sx0), 0.7 * shelfCover(p - awayS * 0.022, sx0));
+    float shM = 0.6 * shelfCover(p - vec2(0.013, -0.004), sx0) + 0.3 * shelfCover(p - vec2(0.030, -0.009), sx0);
+    float plankW = step(sx0, p.x);
+    col *= 1.0 - (0.28 * shS * vec3(1.0, 1.0, 0.8) + 0.17 * shM * vec3(0.5, 0.7, 1.0)) * (1.0 - step(0.5, shelfCover(p, sx0)));
+    // the plank blocks the flame's light for the wall above its back edge; below its front face the wall is shaded, darkest under the lip
+    float yR = SHELF_Y + SHELF_TD, yF = SHELF_Y - SHELF_T, plankS = plankW * smoothstep(0.0, 0.03, p.x - sx0);
+    col *= 1.0 - 0.22 * plankS * exp(-max(p.y - yR, 0.0) / 0.014) * step(yR, p.y) * vec3(1.0, 1.0, 0.8);
+    col *= 1.0 - plankS * step(p.y, yF) * (0.34 * exp((p.y - yF) / 0.016) + 0.12 * exp((p.y - yF) / 0.06)) * vec3(0.6, 0.8, 1.0);
+    vec3 wl = wallLight(p) * 1.8 + FIRE * uFl.z * 0.040;   // a little more than the plaster gets, so the spines read
+    float yb = SHELF_YB;
+    // two brackets under the plank, then the plank's front and top face
+    float br = step(abs(p.x - sx0 - 0.059), 0.004) + step(abs(p.x - sx0 - 0.344), 0.004);
+    if (br * step(yF - 0.035, p.y) * step(p.y, yF) > 0.0) col = vec3(0.045, 0.03, 0.022) * wl * 1.4;
+    vec3 wood = vec3(0.24, 0.15, 0.085) * (0.85 + 0.30 * noise(vec2(p.x * 25.0, p.y * 300.0)));
+    if (plankW * step(yF, p.y) * step(p.y, SHELF_Y) > 0.0) col = wood * wl * 2.2 * (0.82 + 0.18 * smoothstep(0.0, 0.02, p.x - sx0)) * (0.80 + 0.35 * smoothstep(0.0, 0.5, (p.y - yF) / SHELF_T));
+    if (plankW * step(SHELF_Y, p.y) * step(p.y, yR) > 0.0) col = wood * (wl * 0.55 + NIGHT * 0.6) * 1.8 * (1.2 - 0.6 * (p.y - SHELF_Y) / SHELF_TD) + FIRE * uFl.z * 0.012;   // the top face, lighter at its front edge
+    if (shelfCover(p, sx0) > 0.5) {
+      vec3 sc = vec3(0.0);
+      float hit = 0.0;
+      for (int i = 0; i < 4; i++) {
+        vec4 b = shelfBook(i);
+        float hy = (p.y - yb) / b.z;
+        float u = (p.x - sx0 - b.x - b.w * (p.y - yb)) / b.y;
+        if (u >= 0.0 && u <= 1.0 && hy >= 0.0 && hy <= 1.0 + shelfTF(b)) {
+          vec3 spine = i == 0 ? vec3(0.085, 0.19, 0.125) : i == 1 ? vec3(0.30, 0.065, 0.055) : i == 2 ? vec3(0.12, 0.16, 0.24) : vec3(0.40, 0.29, 0.16);
+          float fi = float(i), top = step(1.0, hy);
+          spine *= 0.88 + 0.24 * noise(vec2(u * 6.0 + fi * 9.0, hy * 40.0));
+          float gold = (exp(-pow((hy - 0.14) / 0.012, 2.0)) + exp(-pow((hy - 0.86) / 0.012, 2.0))) * step(0.12, u) * step(u, 0.88);
+          spine = mix(spine, vec3(0.80, 0.58, 0.22), gold * 0.9);
+          spine = mix(spine, vec3(0.52, 0.46, 0.34), 0.75 * step(0.14, u) * step(u, 0.86) * step(0.43 + 0.04 * fi, hy) * step(hy, 0.62 + 0.04 * fi) * step(0.5, mod(fi, 2.0) + 0.5 * step(2.5, fi)));   // a label on two of them
+          // a rounded spine: the flame (left, low) lights its left shoulder, the right falls away, the moon rims the window side cool
+          float rnd = 0.40 + 0.85 * exp(-pow((u - 0.30) / 0.30, 2.0)) - 0.25 * smoothstep(0.6, 1.0, u);
+          float side = smoothstep(0.0, 0.12, min(u, 1.0 - u));
+          sc = spine * wl * rnd * (0.55 + 0.45 * side) * (0.55 + 0.45 * smoothstep(0.0, 0.10, hy)) * 2.9;
+          sc += (NIGHT * 1.5 * exp(-u / 0.06) + FIRE * uFl.z * 0.05 * exp(-pow((u - 0.28) / 0.07, 2.0))) * (spine * 4.0 + 0.1);
+          vec3 pgs = vec3(0.50, 0.44, 0.32) * (NIGHT * 2.2 + wl * 1.1) * (0.8 + 0.2 * step(0.5, fract(u * 36.0)));   // the top: page edges between two boards
+          sc = mix(sc, mix(pgs, spine * wl * 1.6, step(min(u, 1.0 - u), 0.10)), top);
+          hit = 1.0;
+        }
+      }
+      float hp = (p.y - yb) / ${gf(SHELF.POT.h)};
+      float rp = 0.019 + 0.011 * sin(clamp(hp, 0.0, 1.0) * 2.6 + 0.2) - 0.006 * smoothstep(0.75, 1.0, hp);
+      float cu = (p.x - sx0 - ${gf(SHELF.POT.x)}) / rp;
+      if (hit < 0.5 && abs(cu) <= 1.0 && hp >= 0.0 && hp <= 1.0) {
+        vec3 brass = vec3(0.42, 0.29, 0.11);
+        float sh = 0.45 + 0.75 * exp(-pow((cu + 0.50) / 0.30, 2.0)) + 0.30 * (1.0 - smoothstep(-0.6, 0.9, cu)) - 0.45 * smoothstep(0.55, 1.0, cu);
+        sc = brass * wl * sh * (0.85 + 0.2 * noise(vec2(p.x * 200.0, p.y * 60.0))) * 2.3;
+        sc += vec3(1.0, 0.75, 0.42) * 0.030 * exp(-pow((cu + 0.58) / 0.07, 2.0)) * uFl.z * smoothstep(0.05, 0.4, hp);
+        sc *= 0.7 + 0.3 * smoothstep(0.0, 0.10, hp);
+        hit = 1.0;
+      }
+      if (hit > 0.5) col = sc;
+    }
+  }
+  }
   float sd = archSD(p);
   float cx = 0.5 * (uWin.x + uWin.z);
   // Cool spill from the window on the wall around it.
@@ -821,7 +937,7 @@ void main() {
   // WR-1867: the wall's own edge round the opening is a thin lit arris where the plaster turns into the reveal (the old flat
   // dark ring of constant width on all sides is gone: the reveal itself is drawn inside the opening, revealCol, and is only
   // visible where the camera can see it). Curved edges get one pixel of coverage (uPx, QD 2026-10-23 fix 5).
-  if (sd > -uPx && sd < 2.2 * uPx) col *= 1.0 + 0.32 * smoothstep(2.2 * uPx, 0.0, sd) * smoothstep(-uPx, 0.0, sd);
+  if (sd > -uPx && sd < 2.2 * uPx) col *= 1.0 + 0.32 * ssd(2.2 * uPx, 0.0, sd) * smoothstep(-uPx, 0.0, sd);
   // The stone sill projects in front of the wall (WR-1867): seen from above, its top face runs from the opening's lower edge
   // towards the camera, then its front face, then the shade it throws on the wall. A screen row below the opening lies
   // lam0 of the way to the camera out of the wall plane: p = vp + (g - vp) * (1 + lam0).
@@ -831,27 +947,51 @@ void main() {
   float lam0 = (vps.y - p.y) / (vps.y - uWin.y) - 1.0;
   float yFront = vps.y - (vps.y - uWin.y) * (1.0 + ${gf(REVEAL.LP)});
   float sillT = ${gf(REVEAL.SILL_T)};
-  if (lam0 > 0.0 && p.y > yFront - sillT - 0.045) {
+  if (lam0 > 0.0 && p.y > yFront - sillT - 0.10) {
     float gxT = vps.x + (p.x - vps.x) / (1.0 + lam0);                // across, in the wall plane
     float gxF = vps.x + (p.x - vps.x) / (1.0 + ${gf(REVEAL.LP)});
     vec3 stone = vec3(0.50, 0.47, 0.43) * (0.85 + 0.2 * fbm(p * 30.0));
     float k = clamp(lam0 / ${gf(REVEAL.LP)}, 0.0, 1.0);
+    // WR-1885: the ends are anti-aliased (cT, cF), not a hard cut.
+    float cT = clamp(min(gxT - sx0, sx1 - gxT) * (1.0 + lam0) / uPx + 0.5, 0.0, 1.0), cF = clamp(min(gxF - sx0, sx1 - gxF) * (1.0 + ${gf(REVEAL.LP)}) / uPx + 0.5, 0.0, 1.0);
+    vec3 c0 = col;
     if (lam0 < ${gf(REVEAL.LP)}) {
-      if (gxT > sx0 && gxT < sx1) {
+      if (cT > 0.0) {
         col = stone * wallLight(p) * (1.02 + 0.30 * smoothstep(0.80, 1.0, k) - 0.20 * (1.0 - k));   // the top face; its nosing at the front lip catches the flame
-        col *= 1.0 - 0.45 * smoothstep(0.010, 0.0, min(gxT - sx0, sx1 - gxT));                       // worn, rounded ends
+        col *= 1.0 - 0.45 * ssd(0.010, 0.0, min(gxT - sx0, sx1 - gxT));                       // worn, rounded ends
         // WR-1881: the glass lights the sill's top, most at its back.
         col += spillLit(stone, uSpill * SPILL_SILL * (1.0 - 0.60 * k) * smoothstep(0.0, 0.012, min(gxT - sx0, sx1 - gxT)));
+        col = mix(c0, col, cT);
       }
     } else if (p.y > yFront - sillT) {
-      if (gxF > sx0 && gxF < sx1) {
+      if (cF > 0.0) {
         float kf = (yFront - p.y) / sillT;
         col = stone * wallLight(p) * (0.62 - 0.20 * kf);                                           // the front face turns from the flame
         col += spillLit(stone, uSpill * SPILL_SILL * 0.30 * (1.0 - kf));                    // WR-1881: only its top catches the glass's light
         col *= 1.0 - 0.50 * exp(-pow((kf - 0.80) / 0.07, 2.0));                                    // a drip groove under the nosing
+        col *= 1.0 + 0.30 * smoothstep(0.90, 1.0, kf);                                             // WR-1884: the underside's edge catches the flame
+        col = mix(c0, col, cF);
       }
-    } else if (gxF > sx0 - 0.02 && gxF < sx1 + 0.02) {
-      col *= 1.0 - 0.55 * exp(-(yFront - sillT - p.y) / 0.014);                                    // the shade it throws on the wall
+    } else {
+      // WR-1884: the shade the sill throws on the wall: darkest right under the lip, soft at both ends, fading down in two terms
+      // (contact, then penumbra); the candle's end keeps warm light, the far end is shaded cool.
+      float dd = yFront - sillT - p.y, cx = 0.5 * (sx0 + sx1);
+      float soft = smoothstep(sx0 - 0.016, sx0 + 0.016, gxF) * ssd(sx1 + 0.016, sx1 - 0.016, gxF);   // WR-1885: ends at the slab's ends (was +-0.05: a dark notch beside the lip)
+      float ws = clamp(0.5 + (gxF - cx) / (sx1 - sx0) * sign(flameC().x - cx), 0.0, 1.0);
+      col *= 1.0 - soft * (0.62 * exp(-dd / 0.008) + 0.42 * exp(-dd / 0.060)) * mix(vec3(0.82, 0.93, 1.0), vec3(1.0, 0.90, 0.78), ws);
+    }
+    // WR-1885: the right end face (seen when sx1 < vps.x): a cool, dark strip under the top face's slanted edge; contact shade on the wall beside it.
+    float dE = sx1 - vps.x;
+    if (dE < -0.002) {
+      float lamE = (p.x - vps.x) / dE - 1.0, yE = vps.y - (vps.y - uWin.y) * (1.0 + lamE), tE = sillT * (1.0 + lamE) / (1.0 + ${gf(REVEAL.LP)});
+      float u = (yE - p.y) / tE, nrm = inversesqrt(1.0 + pow((vps.y - uWin.y) / dE, 2.0));
+      float cE = clamp(min(yE - p.y, p.y - yE + tE) * nrm / uPx + 0.5, 0.0, 1.0) * clamp(min(lamE, ${gf(REVEAL.LP)} - lamE) * -dE / uPx + 0.5, 0.0, 1.0);
+      if (cE > 0.0) {
+        vec3 ec = stone * wallLight(p) * (0.66 - 0.16 * u) * (0.75 + 0.25 * lamE / ${gf(REVEAL.LP)}) * vec3(0.92, 0.97, 1.0);
+        ec += spillLit(stone, uSpill * SPILL_SILL * 0.20 * (1.0 - u));
+        ec *= 1.0 + 0.30 * ssd(0.12, 0.0, u);                                                       // the arris at its top edge
+        col = mix(col, ec, cE);
+      } else if (lamE < 0.0) col *= 1.0 - 0.18 * exp(lamE * -dE / 0.010) * smoothstep(uWin.y - 0.020, uWin.y - 0.012, p.y) * ssd(uWin.y + 0.004, uWin.y, p.y);
     }
   }
   // The window: glass inside the frame band, wooden frame, mullion and transom.
@@ -872,11 +1012,9 @@ void main() {
     vec3 glass = blurBg(wuv, 0.012);                     // WR-1879: the night outside is out of focus, about 1.5 px softer (was 0.009 / 0.003)
     vec3 clear = blurBg(wuv, 0.0045) * 0.93;
     vec3 gc = mix(glass, clear, wet * (1.0 - cover) * 0.7);
-    // A drop is a small lens: it shows the exterior upside down and wide-angle. A point right of the drop's centre looks
-    // left, one below it looks up, so the sky lands in the drop's lower half and the dark trees in its upper half (QD
-    // 2026-10-25 fix 5; it was offset against the slope, which kept the image upright and the drops a flat grey). g
-    // points uphill (towards the centre): sampling along +g inverts; the field widens towards the rim, capped at 0.42 of
-    // the window so a rim does not wrap to the far edge.
+    // A drop is a small lens: it shows the exterior upside down and wide-angle (QD 2026-10-25 fix 5): the sky lands in its lower half,
+    // the dark trees in its upper. g points uphill (towards the centre): sampling along +g inverts; the field widens towards the rim,
+    // capped at 0.42 of the window.
     vec2 gi = g * 0.38;
     gi *= min(1.0, 0.42 / max(length(gi), 1e-4));
     vec2 off = gi * vec2(1.0 / uWinAspect, 1.0);
@@ -956,30 +1094,26 @@ void main() {
     vec2 bh = vec2(0.5 * (uBooks.z - uBooks.x), ${gf(0.5 * BK_DEP)});
     float hb = ${gf(BK_TOP)};
     vec2 F = vec2(fc.x, uCandle.y * 3.0);
-    float lit = 1.0;                                       // ('cast' is reserved in GLSL ES)
-    for (int i = 1; i <= 4; i++) {
-      float s = hb / hc * float(i) / 4.0;
-      lit = min(lit, smoothstep(-0.004, 0.006 + 0.08 * s, boxSD(mix(q, F, s) - bc, bh)));
-    }
-    // The cup (a cylinder) and the open book (a roof: narrower the higher the ray crosses it) shade the desk the same way
-    // (QD 2026-10-25 fix 1).
+    // The cup and the open book shade the desk the same way, for two lights: the flame (lit) and the moon (litM, far and high: soft).
     vec2 cq = vec2(uCup.x, uCup.y * 3.0);
     vec2 tc = vec2(uTent.x, (uTent.y + 0.5 * uTentD) * 3.0), th = vec2(uTent.z, 1.5 * uTentD);
-    for (int i = 1; i <= 4; i++) {
-      float f = float(i) / 4.0;
-      float s = uCup.w / hc * f;
-      lit = min(lit, smoothstep(-0.004, 0.006 + 0.08 * s, length(mix(q, F, s) - cq) - uCup.z));
-      s = uTent.w / hc * (f - 0.125);
-      lit = min(lit, smoothstep(-0.004, 0.006 + 0.08 * s, boxSD(mix(q, F, s) - tc, vec2(th.x * (1.125 - f), th.y))));
+    float lit = 1.0, litM = 1.0;                           // ('cast' is reserved in GLSL ES)
+    for (int j = 0; j < 2; j++) {
+      vec2 Fj = j == 0 ? F : vec2(0.5 * (uWin.x + uWin.z), 3.0 * uDesk);
+      float hj = j == 0 ? hc : 1.0, l = 1.0;
+      for (int i = 1; i <= 4; i++) {
+        float f = float(i) / 4.0;
+        float s = hb / hj * f;
+        l = min(l, smoothstep(-0.004, 0.006 + 0.08 * s, boxSD(mix(q, Fj, s) - bc, bh)));
+        s = uCup.w / hj * f;
+        l = min(l, smoothstep(-0.004, 0.006 + 0.08 * s, length(mix(q, Fj, s) - cq) - uCup.z));
+        s = uTent.w / hj * (f - 0.125);
+        l = min(l, smoothstep(-0.004, 0.006 + 0.08 * s, boxSD(mix(q, Fj, s) - tc, vec2(th.x * (1.125 - f), th.y))));
+      }
+      if (j == 0) lit = l; else litM = l;
     }
-    // QD 2026-10-27 fix 3: the stack's shade reaches towards the viewer like the cup's (ring/far 0.902 -> under 0.9).
-    // WR-1860 (owner Dec 2: the books and the cup look off, as if they hover): the old halo was one dark rectangle round the
-    // whole stack, wider than the books, which the stack seemed to float over. The shade now follows the stack's own outline
-    // (three boxes: the green and the red spine and the top book), a soft halo that is largest at the foot and a tight dark line
-    // on every side, the candle's side too: where a book meets the desk the occlusion does not depend on the light's side.
-    // WR-1865: the shade follows the three footprints on the desk themselves (bkFoot, x and depth), so the contact line runs along
-    // the real front edge of the bottom book (tilted by its yaw), and the halo is the deeper the closer the floor is to its foot.
-    // Distances are in desk units (depth is 3x the screen's), so the halo reaches 3x less far in front of the stack than beside it.
+    // Books (WR-1860, WR-1865; the stack reaches towards the viewer like the cup's shade, QD 2026-10-27): the shade follows the three
+    // footprints (bkFoot, desk units: depth is 3x the screen's): a soft halo, largest at the foot, and a tight line on every side.
     float sdS = bkFoot(vec2(p.x - uBooks.x, ${BOOK_DEPTH_K}.0 * (p.y - uBooks.y)));
     float ao = 1.0 - 0.42 * exp(-max(sdS, 0.0) / 0.075) * smoothstep(-0.009, 0.0, sdS);
     ao *= 1.0 - 0.60 * exp(-max(sdS, 0.0) / 0.012) * smoothstep(-0.009, 0.0, sdS);
@@ -991,18 +1125,10 @@ void main() {
     dq.y *= dq.y < 0.0 ? 0.45 : 1.0;
     dt.y *= dt.y < 0.0 ? 0.45 : 1.0;
     ao *= 1.0 - 0.72 * exp(-max(length(dq) - uCup.z, 0.0) / 0.05);   // QD 2026-10-26 fix 6: deeper under the cup
-    ao *= 1.0 - 0.66 * exp(-max(boxSD(dt, th), 0.0) / 0.05);   // QD 2026-10-27 fix 3: deeper under the open book
-    // Walnut boards running across, each with its own tint, a dark seam between them; figured grain: growth lines warped
-    // by slow noise, open pores along them (QD 2026-10-23 fix 1: the desk had a grey std of 1.5-8.4 per 400x300 crop).
-    // QD 2026-10-26 fix 3 (even stripes: the growth lines repeated every 35 px, tools/desk.py peak 0.65): boards of uneven
-    // width, wider towards the viewer, running the desk's whole length (butt joints read as a floor); each with its own
-    // tint, hue, ring pitch and roughness. Growth lines: dark latewood after light earlywood, the pitch drifting across the
-    // board, a cathedral arch or two along it.
-    // WR-1552 item 4 (owner Dec 2: the wood is too dense and busy, make it an elegant real table): three wide planks (two
-    // quiet joints), few long growth lines that drift slowly along the board, a calm figure, almost no pores; the finish
-    // is satin (the broad warm sheen below), not a game texture.
-    // WR-1872 (audit: the desk read as stacked paper bands): four boards of unequal width, wider towards the viewer, with real
-    // seams (below), a growth line that is a soft wave, not a sawtooth, and long streaks along the board instead of terraces.
+    ao *= (1.0 - 0.66 * exp(-max(boxSD(dt, th), 0.0) / 0.05)) * (1.0 - 0.45 * exp(-max(boxSD(dt, th), 0.0) / 0.004));   // QD 2026-10-27 fix 3: deeper under the open book; WR-1883: and a tight line all round its foot
+    // Walnut boards running the desk's length (QD 2026-10-23 fix 1, 10-26 fix 3; WR-1552 item 4, WR-1872): four of unequal width, wider
+    // towards the viewer, each with its own tint, ring pitch and roughness; few long growth lines (a soft wave warped by slow noise),
+    // long streaks, almost no pores, real seams (below); the finish is satin (the broad warm sheen below), not a game texture.
     float dd = uDesk - p.y, b0 = 0.0, bw = 0.05, bi = 0.0;
     for (int i = 0; i < 4; i++) {
       bw = i == 0 ? 0.047 : i == 1 ? 0.060 : i == 2 ? 0.073 : 0.090;   // 0.27 in all: the desk's depth
@@ -1028,7 +1154,7 @@ void main() {
                * (bi < 2.5 ? 1.0 - groove * (1.0 - smoothstep(0.0004, 0.0015, bb)) : 1.0)
                * (1.0 + (bi > 0.5 ? 0.13 * smoothstep(0.0013, 0.0021, bt) * (1.0 - smoothstep(0.0021, 0.0040, bt)) : 0.0));
     // A worn lane where forearms rest, front middle: the varnish rubbed thin (lighter, duller), fine scratches along it.
-    float lane = smoothstep(0.17, 0.03, p.y) * exp(-pow((p.x - 1.0) / 0.32, 2.0));
+    float lane = ssd(0.17, 0.03, p.y) * exp(-pow((p.x - 1.0) / 0.32, 2.0));
     float scratch = smoothstep(0.72, 0.92, noise(vec2(p.x * 9.0 + sb, p.y * 1500.0)));
     float wood = tint * (0.90 + 0.17 * ring) * (0.90 + 0.20 * streaks) * figure * (0.97 - 0.04 * rough + 0.05 * pores) * seam;
     wood *= (1.0 + 0.08 * lane) * (1.0 - 0.12 * lane * scratch);
@@ -1039,26 +1165,22 @@ void main() {
     float re = length(rs);
     float stain = exp(-pow((re - 1.0) / 0.09, 2.0)) * smoothstep(0.30, 0.75, noise(rs * 3.0 + 7.0)) + 0.06 * (1.0 - smoothstep(0.8, 1.0, re));
     walnut *= 1.0 - 0.22 * stain;
-    // Room fill: the lit plaster wall bounces candle light back onto the whole desk (soft, slow falloff), over the
-    // blue night floor; without it the desk away from the pool reads black (W32: desk luma 8.9, 98 % under 20).
-    // QD7 fix 3 (pool 1.233x, needs 1.3x): the bounce comes off the wall nearest the flame, so it falls off faster
-    // (was 0.6 + 0.4 * exp(-rho / 0.6)): +12 % at the candle's ring, -23 % at 0.5, -30 % at the desk's far end.
+    // Room fill: the lit plaster wall bounces candle light back onto the whole desk (soft, slow falloff) over the blue night floor;
+    // without it the desk away from the pool reads black (W32). QD7 fix 3: the bounce comes off the wall nearest the flame, so it falls
+    // off faster than 0.6 + 0.4 * exp(-rho / 0.6) did.
     float bounce = 0.17 * (0.34 + 0.75 * exp(-rho / 0.32));   // WR-1878: the far end of the desk falls with the room (was 0.20 * (0.44 + ...))
-    // Warm pool (QD 2026-10-25 fix 3: the desk around the candle read as dark as its far end). The rim of a burning pillar
-    // is a thin, glowing wall of wax: rays that cross it land in the outer part of the pillar's shadow, so most of the
-    // flame's light still reaches the desk there; rays through the whole body (near the foot) do not. A ring of warm light
-    // around the candle, darkest at its foot (tools/pool.py; tools/contact.py keeps the foot darker than 100-200 px out).
-    // QD8 fix 2: more of the flame's light through the shadow's rim (0.8 -> 0.9, ramp from 0.20): the ring itself must brighten.
+    // Warm pool (QD 2026-10-25 fix 3, QD8 fix 2): the rim of a burning pillar is a thin glowing wall of wax, so rays through it still
+    // reach the desk; rays through the whole body (near the foot) do not: a ring of warm light, darkest at the foot (tools/pool.py).
     float rimT = shade + 0.9 * (1.0 - shade) * smoothstep(0.20 * uShadowR, 0.70 * uShadowR, rho);
     // A higher blue floor, a little more towards the viewer (the open room behind the camera): the desk front read
     // black, 83 % of the bottom rows under grey 20 (QD 2026-10-26 fix 2). Direct light 0.12 -> 0.14 (QD5 fix 3: the per-board
     // tint of the new desk wood dropped the pool to 1.23x outside).
-    vec3 L = AMB * (2.6 + 1.6 * smoothstep(0.14, 0.0, p.y)) * uRoom + FIRE * uFl.z * (0.14 * lambert / d2 * rimT * lit + glow + bounce) + sideFill(p);
+    vec3 L = AMB * (2.6 + 1.6 * ssd(0.14, 0.0, p.y)) * uRoom * (0.76 + 0.24 * litM) + FIRE * uFl.z * (0.14 * lambert / d2 * rimT * lit + glow + bounce) + sideFill(p);
     col = walnut * L * ao;
     // WR-1881: the window's cool spill on the desk's back edge under its left half (not right of the candle: the pool owns that).
     {
       float wcS = 0.5 * (uWin.x + uWin.z), wrS = 0.5 * (uWin.z - uWin.x);
-      float across = smoothstep(wrS + 0.12, wrS * 0.55, abs(p.x - wcS)) * smoothstep(uCandle.x + 0.02, uCandle.x - 0.20, p.x);
+      float across = ssd(wrS + 0.12, wrS * 0.55, abs(p.x - wcS)) * ssd(uCandle.x + 0.02, uCandle.x - 0.20, p.x);
       float dkS = max(uDesk - p.y, 0.0);
       col += (spillLit(walnut, uSpill * SPILL_DESK * across * exp(-dkS / 0.075)) + SPILL_COL * (uSpill * SPILL_SHEEN * across * exp(-dkS / 0.05))) * ao;   // + the pane mirrored in the varnish
     }
@@ -1067,7 +1189,7 @@ void main() {
     // spreads a little to either side of the opening. Skylight is rain-dimmed, so it stays faint.
     {
       float wcx = 0.5 * (uWin.x + uWin.z), wr = 0.5 * (uWin.z - uWin.x);
-      float across = smoothstep(wr + 0.10, wr * 0.35, abs(p.x - wcx));
+      float across = ssd(wr + 0.10, wr * 0.35, abs(p.x - wcx));
       float back = exp(-max(uDesk - p.y, 0.0) / 0.035);
       float rimM = across * back * (0.8 + 0.4 * pores) * ao;
       col *= vec3(1.0 - 0.30 * across * back, 1.0 - 0.18 * across * back, 1.0);   // the warm bounce is shaded from this edge (QD 2026-11-08 fix 5: softer, was 0.55/0.35)
@@ -1090,18 +1212,209 @@ void main() {
       float fr = exp(-fx * fx) * smoothstep(0.010, 0.05, below) * exp(-below / (0.26 * uFl.y));
       col += vec3(1.0, 0.70, 0.40) * uFl.z * 0.26 * fr * (0.60 + 0.40 * ring) * (0.88 + 0.12 * streaks) * (0.9 + 0.2 * pores) * (1.0 - 0.5 * lane) * ao;
     }
-    col *= 1.0 - 0.18 * exp(-max(uDesk - p.y, 0.0) / 0.016);   // contact shade at the wall (was 0.30 / 0.012)
+    col *= 1.0 - 0.28 * exp(-max(uDesk - p.y, 0.0) / 0.013);   // WR-1882: the back lip shades the desk in front of it (was 0.18 / 0.016; 0.30 / 0.012 before)
+    // WR-1882: the lit wall mirrored in the satin varnish (foreshortened 1.5x), blurred by the grain: a warm band along the back.
+    {
+      float dkR = max(uDesk - p.y, 0.0);
+      vec3 wr = wallLight(vec2(p.x, uDesk + 0.012 + dkR * 1.5)) * vec3(0.52, 0.40, 0.28);
+      col += wr * 0.15 * exp(-dkR / 0.12) * (0.55 + 0.45 * ring) * (0.8 + 0.4 * streaks) * (1.0 - 0.5 * lane) * ao;
+    }
     // WR-1872: the desk's back edge is a 3 px lip that catches the light, and a dark crease where it meets the wall.
     col *= (1.0 + 0.20 * (1.0 - smoothstep(0.0022, 0.0034, dd))) * (1.0 - 0.38 * (1.0 - smoothstep(0.0, 0.0010, dd)));
     // Front edge of the desk: a lit bevel, then the darker edge face.
     if (p.y < 0.03) col *= mix(0.95, 1.25, smoothstep(0.02, 0.03, p.y));
+    // WR-1882 (owner Dec 2, Q43): ink pot and pen, a letter on its envelope with a broken seal, a matchbox with its drawer out, and
+    // spectacles at the far end, each with a contact line and a cast shade (layout: DESK_PROPS in candle.js, tools/study_desk_test.mjs).
+    {
+      vec2 Fq2 = vec2(fc.x, uCandle.y * 3.0);
+      vec3 Lamb = L - FIRE * uFl.z * (0.14 * lambert / d2 * rimT * lit);
+      float c0 = uCandle.x;
+      // every size below comes from DESK_PROPS (candle.js), the same numbers tools/study_desk_test.mjs lays out
+      vec2 mbC = vec2(c0 + ${gf(DESK_PROPS.matchbox.x)}, ${gf(DESK_PROPS.matchbox.y)}), mbE = vec2(${gf(DESK_PROPS.matchbox.hx)}, ${gf(DESK_PROPS.matchbox.hy)});
+      float mbA = ${gf(DESK_PROPS.matchbox.ang)}, mbH = ${gf(DESK_PROPS.matchbox.h)}, mdH = ${gf(DESK_PROPS.matchbox.drawer.h)};
+      vec2 mdC = mbC + vec2(cos(mbA), sin(mbA)) * vec2(${gf(DESK_PROPS.matchbox.drawer.dx)}, ${gf(DESK_PROPS.matchbox.drawer.dx / 3)}), mdE = vec2(${gf(DESK_PROPS.matchbox.drawer.hx)}, ${gf(DESK_PROPS.matchbox.drawer.hy)});
+      vec2 enC = vec2(c0 + ${gf(DESK_PROPS.letter.x)}, ${gf(DESK_PROPS.letter.y)}), enE = vec2(${gf(DESK_PROPS.letter.env.hx)}, ${gf(DESK_PROPS.letter.env.hy)});
+      float enA = ${gf(DESK_PROPS.letter.env.ang)}, enH = ${gf(DESK_PROPS.letter.env.h)};
+      vec2 shC = enC + vec2(${gf(DESK_PROPS.letter.sheet.dx)}, ${gf(DESK_PROPS.letter.sheet.dy)}), shE = vec2(${gf(DESK_PROPS.letter.sheet.hx)}, ${gf(DESK_PROPS.letter.sheet.hy)});
+      float shA = ${gf(DESK_PROPS.letter.sheet.ang)}, shH = ${gf(DESK_PROPS.letter.sheet.h)};
+      vec2 ipC = vec2(c0 + ${gf(DESK_PROPS.ink.x)}, ${gf(DESK_PROPS.ink.y)});
+      float ipR = ${gf(DESK_PROPS.ink.r)}, ipH = ${gf(DESK_PROPS.ink.h)}, ipRy = ipR / 3.0;
+      vec2 pnA = vec2(c0 + ${gf(DESK_PROPS.pen.x0)}, ${gf(DESK_PROPS.pen.y0)}), pnB = vec2(c0 + ${gf(DESK_PROPS.pen.x1)}, ${gf(DESK_PROPS.pen.y1)});
+      float pnR = ${gf(DESK_PROPS.pen.r)};
+      vec2 glC = vec2(c0 + ${gf(DESK_PROPS.glasses.x)}, ${gf(DESK_PROPS.glasses.y)});
+      float glRx = ${gf(DESK_PROPS.glasses.rx)}, glRy = glRx / 3.0, glGap = ${gf(DESK_PROPS.glasses.gap)};
+      vec2 t1a = glC + vec2(-glRx * 0.95, glRy * 0.3), w1 = vec2(-glRx * 0.4, 0.043), t2a = glC + vec2(glGap + glRx * 0.95, glRy * 0.3), w2 = vec2(glRx * 0.2, 0.036);
+      vec2 Mq = vec2(0.5 * (uWin.x + uWin.z), 3.0 * uDesk);
+      // Shade first, on the desk itself: for two lights, the flame (psh) and the moon through the window (msh): contact line plus a cast
+      // shadow that is longer and softer the farther the light.
+      float psh = 1.0, msh = 1.0;
+      bool nearP = p.x > c0 + 0.08 && p.x < c0 + 0.40 && p.y < 0.24, nearG = p.x > glC.x - 0.05 && p.x < glC.x + glGap + 0.05 && p.y < glC.y + 0.06;
+      if (nearP || nearG) {
+        for (int j = 0; j < 2; j++) {
+          vec2 Fj = j == 0 ? Fq2 : Mq;
+          float hj = j == 0 ? hc : 1.0, s = 1.0;
+          if (nearP) {
+            s *= deskPropShade(p, mbC, mbE, mbA, 0.002, mbH, Fj, hj);
+            s *= deskPropShade(p, enC, enE, enA, 0.001, enH, Fj, hj) * deskPropShade(p, shC, shE, shA, 0.001, shH, Fj, hj);
+            s *= deskPropShade(p, ipC, vec2(ipR), 0.0, ipR, ipH, Fj, hj);
+            s *= capShade(p, pnA - vec2(0.0, pnR), pnB - vec2(0.0, pnR), pnR, 2.0 * pnR, Fj, hj);   // the pen's axis is its radius above the desk
+          } else {
+            vec2 ga = p - normalize(p - vec2(Fj.x, Fj.y / 3.0) + vec2(1e-4)) * 0.009 - glC;
+            float ge = min(length(ga / vec2(glRx, glRy)), length((ga - vec2(glGap, 0.0)) / vec2(glRx, glRy)));
+            s *= 1.0 - 0.55 * (1.0 - smoothstep(0.80, 1.10, ge)) * smoothstep(0.60, 0.84, ge);   // the frame's shade (the lens' own is faint)
+            s *= capShade(p, t1a, t1a + w1, 0.0016, 0.0012, Fj, hj) * capShade(p, t2a, t2a + w2, 0.0016, 0.0012, Fj, hj);   // one shadow per temple
+          }
+          if (j == 0) psh = s; else msh = s;
+        }
+      }
+      col *= 1.0 - (1.0 - psh) * vec3(1.0, 1.0, 0.8) - (1.0 - msh) * vec3(0.28, 0.34, 0.40);   // the flame's shadow keeps the cool fill, the moon's loses it
+      // The pieces. Each pixel: the box with the largest hit height wins; the other items are screen-space shapes.
+      if (p.x > c0 + 0.08 && p.x < c0 + 0.40 && p.y < 0.26) {
+        // Boxes: the matchbox (sleeve, drawer), the envelope and the folded letter.
+        vec4 hb0 = deskBox(p, mbC, mbE, mbA, mbH);
+        vec4 hb1 = deskBox(p, mdC, mdE, mbA, mdH);
+        vec4 hb2 = deskBox(p, shC, shE, shA, shH);
+        vec4 hb3 = deskBox(p, enC, enE, enA, enH);
+        float best = max(max(hb0.x, hb1.x), max(hb2.x, hb3.x));
+        if (best >= 0.0) {
+          vec4 hh = hb0.x >= best ? hb0 : hb1.x >= best ? hb1 : hb2.x >= best ? hb2 : hb3;
+          vec3 pc3 = vec3(0.0);
+          if (hh.y > 0.5) {                                   // a top face: lit like the desk under it
+            vec3 Lt = L * ao;
+            if (hb0.x >= best) {                              // the matchbox's lid: a red label in a cream border on kraft board
+              vec2 lc = deskBoxLocal(p, mbC, mbA, mbH), al = abs(lc);
+              float onLab = step(al.x, 0.0185) * step(al.y, 0.0125);
+              vec3 lab = mix(vec3(0.62, 0.54, 0.38), vec3(0.30, 0.05, 0.035), step(al.x, 0.0165) * step(al.y, 0.0105));
+              pc3 = mix(vec3(0.34, 0.25, 0.14), lab, onLab) * (0.9 + 0.2 * noise(lc * 200.0)) * Lt;
+            } else if (hb1.x >= best) {                       // the drawer: match sticks with red heads at the open end
+              vec2 lc = deskBoxLocal(p, mdC, mbA, mdH);
+              float row = abs(fract(lc.y / 0.0042 + 0.5) - 0.5);
+              pc3 = mix(vec3(0.50, 0.38, 0.20), vec3(0.32, 0.06, 0.035), smoothstep(0.012, 0.016, lc.x)) * (0.55 + 0.9 * ssd(0.50, 0.12, row)) * Lt;
+            } else if (hb2.x >= best) {
+              vec2 lc = deskBoxLocal(p, shC, shA, shH);
+              vec3 paper = vec3(0.54, 0.485, 0.37) * (0.93 + 0.07 * noise(lc * 90.0));
+              float rowI = (lc.y + 0.030) / 0.0085;
+              float rowF = abs(fract(rowI) - 0.5), rowN = floor(rowI);
+              float len = 0.030 + 0.020 * hash2(vec2(rowN, 4.1));
+              float dash = smoothstep(0.55, 0.75, noise(vec2(lc.x * 210.0 + rowN * 7.7, rowN * 3.3)));
+              float inkM = step(0.0, rowN) * step(rowN, 5.5) * step(abs(lc.x + 0.004), len) * (1.0 - smoothstep(0.10, 0.20, rowF)) * (0.35 + 0.65 * dash) * step(abs(lc.y), 0.030);
+              paper = mix(paper, vec3(0.10, 0.075, 0.06), 0.72 * inkM);
+              paper *= 1.0 - 0.16 * exp(-pow((lc.x + 0.020) / 0.0022, 2.0)) + 0.06 * exp(-pow((lc.x + 0.0235) / 0.0016, 2.0));   // the fold
+              float sr = length(lc - vec2(0.040, -0.010)) / (0.0105 * (0.88 + 0.22 * noise(lc * 400.0)));
+              vec3 wax = vec3(0.30, 0.035, 0.030) * (0.75 + 0.5 * smoothstep(0.55, 0.85, sr) * (1.0 - smoothstep(0.90, 1.0, sr))) * (1.0 + 0.9 * exp(-pow((lc.x - 0.0395) / 0.0035, 2.0) - pow((lc.y + 0.0045) / 0.003, 2.0)));
+              paper = mix(paper, wax, 1.0 - smoothstep(0.92, 1.0, sr));
+              pc3 = paper * Lt;
+            } else {
+              vec2 lc = deskBoxLocal(p, enC, enA, enH);
+              vec3 paper = vec3(0.47, 0.42, 0.32) * (0.92 + 0.08 * noise(lc * 80.0));
+              vec2 stp = abs(lc - vec2(-0.058, -0.026));
+              paper = mix(paper, vec3(0.22, 0.30, 0.22) * (0.8 + 0.4 * noise(lc * 300.0)), step(stp.x, 0.0085) * step(stp.y, 0.0105));   // a stamp
+              pc3 = paper * Lt;
+            }
+          } else {                                          // a side face
+            vec3 Ls = deskSideLight(Lamb, p, hh.x, hh.zw, Fq2, hc);
+            vec3 alb = hb0.x >= best ? vec3(0.36, 0.26, 0.145) : hb1.x >= best ? vec3(0.50, 0.37, 0.19) : vec3(0.58, 0.53, 0.40);
+            float foot = 0.55 + 0.45 * smoothstep(0.0, 0.006, hh.x);        // darker at the foot
+            pc3 = alb * Ls * foot * ao;
+          }
+          col = pc3;
+        }
+        // Ink pot: a squat glass bottle of dark ink. Seen from the front-above: the rim's ellipse over a body of the same width.
+        {
+          vec2 ipT = vec2(ipC.x, ipC.y + ipH);
+          float hy = clamp((p.y - ipC.y) / ipH, 0.0, 1.0);
+          float ipRt = 0.62 * ipR;                                          // the neck: a squat bottle with shoulders
+          float wid = ipR * mix(1.0, 0.62, smoothstep(0.50, 0.80, hy));
+          float ex = (p.x - ipC.x) / wid;
+          float exT = (p.x - ipC.x) / ipRt;
+          float topE = length(vec2(exT, (p.y - ipT.y) / (ipRt / 3.0)));
+          float baseE = length(vec2((p.x - ipC.x) / ipR, (p.y - ipC.y) / ipRy));
+          float aTop = clamp((1.0 - topE) * (ipRt / 3.0) / uPx + 0.5, 0.0, 1.0);
+          float aBody = clamp((wid - abs(p.x - ipC.x)) / uPx + 0.5, 0.0, 1.0) * step(ipC.y, p.y) * step(p.y, ipT.y);
+          float aFoot = clamp((1.0 - baseE) * ipRy / uPx + 0.5, 0.0, 1.0) * step(p.y, ipC.y);
+          float aPot = max(aTop, max(aBody, aFoot));
+          if (aPot > 0.0) {
+            vec3 ic;
+            ex = topE < 1.0 ? exT : ex;
+            if (topE < 1.0) {                               // the opening: the glass lip round a dark pool of ink with the flame in it
+              float rim = smoothstep(0.60, 0.68, topE);
+              vec3 lip = Lamb * 1.1 + FIRE * uFl.z * 0.55 * pow(clamp(-ex * 0.7 + 0.6, 0.0, 1.0), 3.0) / (1.0 + 4.0 * d2);
+              vec3 ink = vec3(0.010, 0.014, 0.030) * Lamb * 3.0 + FIRE * uFl.z * 0.55 * exp(-pow((ex + 0.28) / 0.22, 2.0) - pow((p.y - ipT.y + 0.0012) / (ipRy * 0.20), 2.0));
+              ic = mix(ink, lip * vec3(0.24, 0.27, 0.32) + FIRE * uFl.z * 0.12, rim);
+            } else {
+              float hl = exp(-pow((ex + 0.52) / 0.085, 2.0)) * (0.35 + 0.65 * smoothstep(0.05, 0.40, hy)) * (1.0 - smoothstep(0.80, 0.98, hy));
+              ic = vec3(0.016, 0.017, 0.028) * Lamb * 3.0 + FIRE * uFl.z * 0.95 * hl / (1.0 + 4.0 * d2) + vec3(0.05, 0.055, 0.07) * pow(abs(ex), 6.0) * Lamb * 2.0;
+              ic *= 0.55 + 0.45 * smoothstep(0.0, 0.10, hy);   // the dark foot
+              ic += vec3(0.30, 0.26, 0.22) * Lamb * 0.9 * smoothstep(0.80, 0.90, hy) * (0.8 + 0.4 * (1.0 - abs(ex)));   // the neck's thick glass ring
+            }
+            col = mix(col, ic, aPot);
+          }
+        }
+        // The pen: a black lacquer barrel with a gold band, resting on the desk, nib to the right.
+        {
+          vec2 pa = p - pnA, ba = pnB - pnA;
+          float pt = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
+          vec2 pd = pa - ba * pt, perp = normalize(vec2(-ba.y, ba.x));
+          float rad = pnR * (1.0 - 0.72 * smoothstep(0.86, 1.0, pt));
+          float v = sign(dot(pd, perp) + 1e-7) * length(pd) / rad;
+          float cov = clamp((1.0 - abs(v)) * rad / uPx + 0.5, 0.0, 1.0);
+          if (cov > 0.0) {
+            vec3 n3 = vec3(perp * v, sqrt(max(1.0 - v * v, 0.0)));
+            vec3 lv = normalize(vec3((fc - p) * vec2(1.0, 3.0), 0.55));
+            float lam = max(dot(n3, lv), 0.0);
+            vec3 alb = vec3(0.020, 0.020, 0.026);
+            float band = smoothstep(0.335, 0.34, pt) * (1.0 - smoothstep(0.375, 0.38, pt)) + smoothstep(0.865, 0.87, pt);
+            alb = mix(alb, vec3(0.62, 0.42, 0.15), band);
+            float spec = pow(lam, mix(70.0, 10.0, band)) * (mix(1.0, 2.2, band)) + 0.6 * pow(lam, 12.0);   // a sharp glint down the lacquer and a broad one
+            vec3 pn = alb * (Lamb * 1.3 + FIRE * uFl.z * 0.14 * lam / (d2 + 0.02)) + FIRE * uFl.z * 0.95 * spec / (1.0 + 4.0 * d2) + vec3(0.04, 0.045, 0.06) * pow(abs(v), 4.0) * Lamb * 2.0;
+            col = mix(col, pn, cov);
+          }
+        }
+      }
+      // Spectacles left open, lenses up: wire rims, a bridge, the temples running back to the wall; the flame glints on the glass.
+      if (nearG) {
+        vec2 la = p - glC, lb = la - vec2(glGap, 0.0), rw = vec2(glRx, glRy), lw = vec2(0.0, 0.0026);
+        float e1 = length(la / rw), e2 = length(lb / rw), ee = min(e1, e2), fe = min(length((la + lw) / rw), length((lb + lw) / rw));
+        vec2 u1 = p - t1a, u2 = p - t2a;
+        float dT = min(length(u1 - w1 * clamp(dot(u1, w1) / dot(w1, w1), 0.0, 1.0)), length(u2 - w2 * clamp(dot(u2, w2) / dot(w2, w2), 0.0, 1.0)));
+        float bridge = step(abs(p.y - glC.y - glRy * 0.3), 0.0010) * step(glC.x + glRx * 0.9, p.x) * step(p.x, glC.x + glGap - glRx * 0.9);
+        // a thick rim: its top ring, and below it the same ring's outer wall (the frame has height), darker as it faces down
+        float ring = smoothstep(0.72, 0.78, ee) * (1.0 - smoothstep(1.0, 1.06, ee));
+        float wall = smoothstep(0.72, 0.78, fe) * (1.0 - smoothstep(1.0, 1.06, fe)) * (1.0 - ring);
+        float metal = clamp(max(max(ring, 0.8 * wall), max(1.0 - smoothstep(0.0010, 0.0010 + uPx, dT), bridge)), 0.0, 1.0);
+        vec3 rimC = vec3(0.40, 0.29, 0.12) * (Lamb * 2.6 + FIRE * uFl.z * 0.16 / (d2 + 0.02)) * (1.0 - 0.45 * wall / max(metal, 1e-3));
+        vec2 gl1 = (e1 < e2 ? la : lb) / rw;
+        rimC += FIRE * uFl.z * 0.06 * exp(-pow((gl1.x + 0.55) / 0.30, 2.0)) * ring / (1.0 + 4.0 * d2);   // the flame's glint on the wire
+        float inL = 1.0 - smoothstep(0.72, 0.78, ee);
+        // clear glass: a faint cool reflection of the window, a streak of the flame
+        col += inL * (FIRE * uFl.z * 0.30 * exp(-pow((gl1.x + 0.35 + 0.4 * gl1.y) / 0.16, 2.0)) * smoothstep(-0.9, 0.2, gl1.y) / (1.0 + 4.0 * d2) + vec3(0.030, 0.042, 0.066) * smoothstep(-0.8, 0.8, 0.5 * gl1.x + 0.7 * gl1.y));
+        col = mix(col, rimC, metal * 0.95);
+      }
+    }
     col = mix(wallC, col, clamp((uDesk - p.y) / uPx + 0.5, 0.0, 1.0));
+  }
+  // WR-1882 (owner Dec 2, Q43): a back lip along the wall, a walnut moulding 1 cm tall with a rounded top: its front face faces the
+  // candle (brightest under the flame), the top catches a thin highlight, a dark line at its foot and a crease where the wall meets it.
+  {
+    float top = uDesk + LIP_H;
+    if (p.y >= top) col *= 1.0 - 0.20 * exp(-(p.y - top) / 0.008);
+    if (p.y >= uDesk && p.y < top + uPx) {
+      float t = (p.y - uDesk) / LIP_H;
+      float dxL = p.x - uCandle.x - 0.3 * uFl.x, dzL = 3.0 * (uDesk - uCandle.y), hcL = uFlame.w - uCandle.y;
+      float dl2 = dxL * dxL + dzL * dzL + hcL * hcL;
+      float lamL = dzL / sqrt(dl2);
+      vec3 LL = AMB * 2.6 * uRoom + FIRE * uFl.z * (0.17 * 0.34 + 0.14 * lamL / dl2 * 1.5) + sideFill(vec2(p.x, uDesk - 0.01));
+      vec3 alb = vec3(0.34, 0.215, 0.12) * (0.88 + 0.24 * noise(vec2(p.x * 22.0, 1.7))) * (0.94 + 0.12 * noise(vec2(p.x * 300.0, t * 4.0)));
+      vec3 lip = alb * LL * (0.55 + 0.45 * smoothstep(0.0, 0.22, t)) * (1.0 - 0.20 * smoothstep(0.50, 0.70, t));
+      lip += FIRE * uFl.z * 0.95 * exp(-pow((t - 0.86) / 0.075, 2.0)) * lamL / (1.0 + 6.0 * dl2) * (0.8 + 0.4 * noise(vec2(p.x * 40.0, 2.3)));
+      col = mix(lip, mix(wallC, lip, clamp((top - p.y) / uPx + 0.5, 0.0, 1.0)), step(top - uPx, p.y));
+    }
   }
   // WR-1552 item 5: the stack's reflection in the satin table: a faint, short, blurred copy of its green bottom board.
   {
     float rbk = uBooks.y - p.y;
     if (rbk > 0.0 && p.x > uBooks.x && p.x < uBooks.z)
-      col += vec3(0.10, 0.20, 0.14) * (AMB * 1.3 + FIRE * uFl.z * 0.10 + 2.0 * sideFill(p)) * 0.40 * exp(-rbk / 0.013) * smoothstep(uBooks.x, uBooks.x + 0.02, p.x) * smoothstep(uBooks.z, uBooks.z - 0.02, p.x);
+      col += vec3(0.10, 0.20, 0.14) * (AMB * 1.3 + FIRE * uFl.z * 0.10 + 2.0 * sideFill(p)) * 0.40 * exp(-rbk / 0.013) * smoothstep(uBooks.x, uBooks.x + 0.02, p.x) * ssd(uBooks.z, uBooks.z - 0.02, p.x);
   }
   // WR-1865: three boxes lying on the desk (bkShade above), each pixel the nearest hit of its ray; three taps a third of a pixel
   // apart in y give the horizontal edges (the cover's front edge, a book's top) coverage instead of stairs.
@@ -1110,11 +1423,9 @@ void main() {
     float cv = s0.a + s1.a + s2.a;
     if (cv > 0.0) col = mix(col, (s0.rgb * s0.a + s1.rgb * s1.a + s2.rgb * s2.a) / cv, cv / 3.0);
   }
-  // WR-1552 item 2 (owner Dec 2: the opening pages were not connected to the back and the cover): the open book is built
-  // as a book. A cover board with thickness (tcb) lies on the desk; on it two page blocks, inset from the board, whose top
-  // surfaces dive into the bound fold at the gutter (pageZ), with their stacked page edges showing at the front; a small
-  // curl lifts the right front corner. Seen from the foot of the book, the camera a little above the desk: screen y is
-  // the height z plus the depth v times the book's depth on screen (uTentD). The flame stands behind and to the right.
+  // WR-1552 item 2: the open book is built as a book. A cover board (thickness tcb) lies on the desk; on it two page blocks, inset,
+  // whose tops dive into the bound fold (pageZ), stacked page edges at the front, a small curl at the right front corner. Seen from the
+  // foot of the book: screen y = height z + depth v times the book's depth on screen (uTentD). The flame stands behind and to the right.
   {
     float hwB = uTent.z, tcb = 0.0065, pbk = uTent.w, Db = uTentD, inset = 0.035, sPage = 0.945;
     vec2 bp = p - uTent.xy;
@@ -1122,7 +1433,7 @@ void main() {
     float covX = clamp((1.0 - bs) * hwB / uPx + 0.5, 0.0, 1.0);
     if (covX > 0.0 && bp.y > -0.02 && bp.y < tcb + Db + 2.0 * pbk) {
       // Contact: a crisp dark line under the front edge, softening away from the board.
-      if (bp.y < 0.0) col *= 1.0 - 0.55 * exp(-(-bp.y) / 0.0035) * smoothstep(1.03, 0.92, bs);
+      if (bp.y < 0.0) col *= 1.0 - 0.55 * exp(-(-bp.y) / 0.0035) * ssd(1.03, 0.92, bs);
       vec3 ldr = vec3(fc.x - p.x, uFlame.w - uTent.y, (uCandle.y - uTent.y - 0.5 * Db) * 3.0);
       float ld2 = dot(ldr, ldr), nearB = 0.05 / (ld2 + 0.02);
       vec3 ldn = normalize(ldr);
@@ -1142,7 +1453,8 @@ void main() {
           if (v < 1.0) {
             float gilt = exp(-pow((bs - 0.965) * hwB / 0.0012, 2.0));
             float shd = 0.60 + 0.40 * smoothstep(sPage, sPage + 0.03, bs);
-            bcol = (cloth * 1.25 * (AMB * 1.6 + FIRE * uFl.z * (0.14 + 0.9 * nearB * ldn.y)) * shd)
+            float rimE = smoothstep(0.972, 0.992, bs) * (bside > 0.0 ? 1.0 : 0.3);   // WR-1883: the board's rounded outer edge turns to the flame: a lit arris
+            bcol = (cloth * 1.25 * (AMB * 1.6 + FIRE * uFl.z * (0.14 + 0.9 * nearB * ldn.y)) * shd * (1.0 + 1.5 * rimE) * (1.0 - 0.5 * smoothstep(0.996, 1.0, bs)))
               + vec3(0.55, 0.40, 0.16) * gilt * (AMB + FIRE * uFl.z * 0.12);
             bcov = clamp((Db * (1.0 - v)) / uPx + 0.5, 0.0, 1.0) * covX;
           }
@@ -1179,7 +1491,7 @@ void main() {
               vec3 mk = bside > 0.0 ? pageInk(1.0, bs, v, uPage.y, uPage.z, uPage.w) : pageInk(-1.0, bs, v, uPage.x, 99.0, 1.0);
               mk.x *= bside > 0.0 ? 1.0 : 0.55;           // the left page's poem is an earlier one: faded
               mk.xy *= uPage2.y;
-              bcol = paperShade(bs, bside, v, n, ldn, nearB, p, mk);
+              bcol = paperShade(bs, bside, v, n, ldn, nearB, p, mk) * foreEdge(bs, 1.0);
               bcov = clamp((yBack - dyp) / uPx + 0.5, 0.0, 1.0) * covX;
             }
           }
@@ -1187,90 +1499,6 @@ void main() {
       }
       col = mix(col, bcol, bcov);
     }
-  }
-  // WR-1869: the turning leaf. Its cross section (uLx, uLz: 16 points from the fold, candle.js leafPoly) is extruded along the book's depth,
-  // so a pixel meets it where the segment under its x puts the depth v = (y - z) / depth inside the page's extent; the nearest hit
-  // (smallest v) wins. It is shaded by paperShade, the page's own function, with the normal of the segment: the leaf at rest is the page.
-  // Its front is the right page's marks, its back the next left page's; the face that looks away from the flame is lit through (paper).
-  if (uLeafT.x > 0.5) {
-    float hwL = uTent.z, DbL = uTentD, pbL = uTent.w;
-    vec2 lp2 = p - uTent.xy;
-    if (abs(lp2.x) < hwL * 1.08 && lp2.y > -0.01 && lp2.y < hwL * 1.2 + DbL + 0.03) {
-      float bestV = 9.0, bestS = 0.0; vec2 bestT = vec2(1.0, 0.0);
-      for (int k = 0; k < ${LEAF.N}; k++) {
-        vec4 qx0 = uLx[k / 4], qz0 = uLz[k / 4], qx1 = uLx[(k + 1) / 4], qz1 = uLz[(k + 1) / 4];   // loop-index expressions only (WebGL 1 constant-index rule)
-        int c0 = k - 4 * (k / 4), c1 = (k + 1) - 4 * ((k + 1) / 4);
-        float x0 = c0 == 0 ? qx0.x : c0 == 1 ? qx0.y : c0 == 2 ? qx0.z : qx0.w;
-        float z0 = c0 == 0 ? qz0.x : c0 == 1 ? qz0.y : c0 == 2 ? qz0.z : qz0.w;
-        float x1 = c1 == 0 ? qx1.x : c1 == 1 ? qx1.y : c1 == 2 ? qx1.z : qx1.w;
-        float z1 = c1 == 0 ? qz1.x : c1 == 1 ? qz1.y : c1 == 2 ? qz1.z : qz1.w;
-        if (lp2.x >= min(x0, x1) - 0.6 * uPx && lp2.x <= max(x0, x1) + 0.6 * uPx) {
-          float dxs = x1 - x0;
-          float u = abs(dxs) > 1e-5 ? clamp((lp2.x - x0) / dxs, 0.0, 1.0) : 0.5;
-          float s = (float(k) + u) / ${gf(LEAF.N)};
-          float zz = mix(z0, z1, u);
-          float v = (lp2.y - zz) / DbL;
-          float cv = (1.0 - uLeafT.y) * 0.32 * pbL * smoothstep(0.80, 1.0, s) * (1.0 - smoothstep(0.0, 0.5, clamp(v, 0.0, 1.0)));   // the right page's curled corner lifts with the leaf
-          v = (lp2.y - zz - cv) / DbL;
-          if (v > ${gf(LEAF.INSET)} && v < ${gf(1 - LEAF.INSET)} && v < bestV) { bestV = v; bestS = s; bestT = normalize(vec2(dxs, z1 - z0) + vec2(1e-6, 0.0)); }
-        }
-      }
-      if (bestV < 9.0) {
-        vec2 n0 = vec2(-bestT.y, bestT.x);
-        bool front = n0.y >= 0.0;
-        vec3 nv = normalize(vec3(front ? n0 : -n0, 0.0));
-        vec3 ldrL = vec3(fc.x - p.x, uFlame.w - uTent.y, (uCandle.y - uTent.y - 0.5 * DbL) * 3.0);
-        float nearL = 0.05 / (dot(ldrL, ldrL) + 0.02);
-        vec3 ldnL = normalize(ldrL);
-        vec3 mkL = front ? pageInk(1.0, bestS, bestV, uPage2.z, 99.0, 1.0) : pageInk(-1.0, bestS, bestV, uPage2.w, 99.0, 1.0);
-        mkL.x *= front ? 1.0 : 0.55;
-        vec3 lc = paperShade(bestS, front ? 1.0 : -1.0, bestV, nv, ldnL, nearL, p, mkL);
-        lc += vec3(1.0, 0.62, 0.30) * uFl.z * 1.6 * nearL * (0.25 + max(dot(-nv, ldnL), 0.0)) * vec3(0.78, 0.69, 0.52);   // the flame shining through the sheet
-        float lcov = clamp((bestV - ${gf(LEAF.INSET)}) * DbL / uPx + 0.5, 0.0, 1.0) * clamp((${gf(1 - LEAF.INSET)} - bestV) * DbL / uPx + 0.5, 0.0, 1.0);
-        // a soft shade where the leaf rises off the page, so it does not look pasted
-        col = mix(col, lc, lcov);
-      }
-    }
-  }
-  // WR-1869 round 2 (owner Dec 2: "make the pen bolder"): the pen over the right page. Its nib is on the page where the ink is being laid
-  // (uPen.xy, candle.js penPoint) and lifts in the hops between words; a soft shadow and the heel of the writing hand follow it, and
-  // it leans a little further as the hand moves right (uPen2.y). It is eased in and out by candle.js studyAt, never a flash.
-  if (uPen.z > 0.002) {
-    float en = uPen.z, lift = uPen.w;
-    vec2 sp = uPen.xy;                                           // where the nib touches the page
-    vec2 tip = vec2(sp.x, sp.y + lift);
-    vec2 ax = vec2(sin(uPen2.y), cos(uPen2.y)), pr = vec2(-ax.y, ax.x);   // along the barrel (up and to the right, away from the writer's hand), across it
-    // its shadow on the page (softer the higher the pen is) and the heel of the writing hand resting below and to the right of the nib
-    vec2 sb = sp + vec2(0.004, -0.003), sd = normalize(vec2(ax.x, ax.y * 0.32));
-    float ds = length(p - sb - sd * clamp(dot(p - sb, sd), 0.0, 0.040));
-    float shK = en / (1.0 + 80.0 * lift);
-    col *= 1.0 - 0.30 * shK * exp(-pow(ds / (0.0042 + 0.9 * lift), 2.0));
-    vec2 he = (p - (sp + vec2(0.040, -0.016))) / vec2(0.034, 0.011);
-    col *= 1.0 - 0.13 * en * exp(-dot(he, he) * 1.4) * (0.55 + 0.45 * uPen2.x);
-    vec2 q = p - tip;
-    float al = dot(q, ax), ac = dot(q, pr);
-    float LP = 0.115, hwA;
-    // a fountain pen: a gold nib, a black grip, a gold ring, a lacquered barrel, a gold cap ring (zones along the axis, hw = half width)
-    if (al < 0.017) hwA = 0.0041 * pow(max(al, 0.0) / 0.017, 0.75);
-    else if (al < 0.042) hwA = 0.0041 + 0.0004 * (al - 0.017) / 0.025;
-    else hwA = 0.0056 - 0.0005 * smoothstep(0.105, LP, al);
-    if (al > -uPx && al < LP + uPx) {
-      float pc = clamp((hwA - abs(ac)) / uPx + 0.5, 0.0, 1.0) * clamp(al / uPx + 0.5, 0.0, 1.0) * clamp((LP - al) / uPx + 0.5, 0.0, 1.0);
-      vec3 base = vec3(0.20, 0.030, 0.040); float gold = 0.0;                 // the barrel: dark red lacquer
-      if (al < 0.017) { base = vec3(0.86, 0.66, 0.26); gold = 1.0; if (abs(ac) < 0.00022 && al > 0.004) base *= 0.35; }   // the nib and its slit
-      else if (al < 0.040) base = vec3(0.035, 0.032, 0.034);                  // the grip: black resin
-      else if (al < 0.0455 || (al > 0.106 && al < 0.111)) { base = vec3(0.88, 0.68, 0.28); gold = 1.0; }   // gold rings
-      else if (al > 0.111) base = vec3(0.04, 0.035, 0.036);
-      float cs = clamp(ac / max(hwA, 1e-4), -1.0, 1.0);
-      vec2 toF = normalize(fc - tip);
-      float lamP = 0.25 + 0.75 * clamp(0.50 * sqrt(1.0 - cs * cs) + 0.70 * cs * dot(toF, pr), 0.0, 1.0);
-      float hs = clamp(0.75 * dot(toF, pr), -0.75, 0.75);
-      float spec = pow(max(1.0 - abs(cs - hs) * 2.2, 0.0), gold > 0.5 ? 3.0 : 7.0);
-      vec3 pc3 = base * (AMB * 1.5 + FIRE * uFl.z * (0.18 + 1.5 * lamP)) + FIRE * uFl.z * spec * (gold > 0.5 ? vec3(1.0, 0.82, 0.45) * 0.85 : vec3(1.0, 0.85, 0.70) * 0.60);
-      col = mix(col, pc3, pc * en);
-    }
-    float rq = dot(p - sp, p - sp);
-    col += vec3(1.0, 0.78, 0.44) * en * uPen2.x * (0.20 * exp(-rq / 0.000045) + 0.05 * exp(-rq / 0.0009));   // a faint warm gleam where the ink leaves the nib
   }
   // The cup: glazed stoneware, speckled, with an unglazed foot and a handle away from the flame. Lit from behind and to
   // the left, so its left side glows, a glaze highlight runs down it, and the desk pool bounces warmth onto its base.
@@ -1308,13 +1536,13 @@ void main() {
     if (ce < 1.0 + uPx / ey) {
       vec3 open;
       if (ce > 0.86) {
-        open = glaze * 1.15 * (AMB * 1.3 + FIRE * uFl.z * (0.10 + nearC * 0.9));   // the rim's lip catches the light
+        open = glaze * 1.15 * (AMB * 1.3 + FIRE * uFl.z * (0.10 + nearC * 0.9 + 1.1 * nearC * exp(-pow((cnx + 0.50) / 0.20, 2.0))));   // the rim's lip catches the light, with a glint on the flame's side
       } else {
         vec2 tiOld = vec2(cnx / 0.86, (uc.y - cH + 0.012) / (ey * 0.86));   // where the tea stood before
         vec2 ti = vec2(cnx / 0.86, (uc.y - cH + 0.021) / (ey * 0.86));      // QD7 fix 4: the level now sits lower
         float tea = step(length(ti), 1.0) * step(uc.y, cH + ey * 0.86 * sqrt(max(1.0 - (cnx / 0.86) * (cnx / 0.86), 0.0)));
         float wallH = (uc.y - (cH - 0.012)) / 0.024;
-        open = glaze * 0.95 * (AMB * 1.1 + FIRE * uFl.z * (0.04 + 0.5 * nearC * smoothstep(0.3, -0.6, cnx)));
+        open = glaze * 0.95 * (AMB * 1.1 + FIRE * uFl.z * (0.04 + 0.5 * nearC * ssd(0.3, -0.6, cnx)));
         // Tide line: a brown band where the tea stood higher, on a lighter inner glaze (QD 2026-10-27 fix 3: too faint to
         // read at 100 %).
         float tide = exp(-pow((length(ti) - 1.0 - 0.16) / 0.10, 2.0)) * step(1.0, length(ti));
@@ -1328,7 +1556,7 @@ void main() {
           vec3 tcl = vec3(0.16, 0.07, 0.03) * (AMB * 1.2 + FIRE * uFl.z * 0.12);
           vec2 fh = vec2((cnx + 0.35) / 0.18, (ti.y - 0.45) / 0.22);
           tcl += FIRE * uFl.z * 0.45 * exp(-dot(fh, fh));             // the flame in the tea
-          open = mix(open, tcl, smoothstep(1.0, 0.94, length(ti)));
+          open = mix(open, tcl, ssd(1.0, 0.94, length(ti)));
         }
         open *= 0.85 + 0.15 * clamp(wallH, 0.0, 1.0);
       }
@@ -1354,9 +1582,8 @@ void main() {
     vec3 lb = vec3(0.50, 0.37, 0.15) * (AMB + FIRE * uFl.z * (0.30 + 0.30 * max(lp.y / le, 0.0)));
     col = mix(col, lb + FIRE * uFl.z * 0.20 * exp(-pow((lp.y / le - 0.8) / 0.2, 2.0)), lcov);
   }
-  // WR-1873 (study audit Dec 2: "the saucer rim shows stair-step edges"): the coverage was (1 - hd) * hry / px, the distance in y only, so
-  // along the ellipse's ends (where its edge runs up and down) a pixel's coverage jumped over a quarter of a pixel's width: stair steps. Now
-  // the signed distance is (1 - hd) / |grad hd|, the same in every direction, and the band is drawn from a pixel inside the top's edge.
+  // WR-1873 (saucer rim stair steps): the coverage is the signed distance (1 - hd) / |grad hd|, the same in every direction (it was
+  // the y distance only), and the band is drawn from a pixel inside the top's edge.
   float gw2 = length(hs2 / vec2(hr, hry)) / max(hd2, 1e-4);
   float gw1 = length(hs / vec2(hr, hry)) / max(hd, 1e-4);
   if (hd2 < 1.0 + 2.0 * uPx * gw2) {
@@ -1385,7 +1612,7 @@ void main() {
       vec2 wq = (p - vec2(uCandle.x, uCandle.y + 0.001)) / vec2(cr * (1.15 + 0.31 * uMelt.y), cr * (0.30 + 0.08 * uMelt.y));
       float wl = length(wq) + 0.10 * (noise(wq * 3.0 + 4.0) - 0.5);
       float wax = 1.0 - smoothstep(0.92, 1.0, wl);
-      vec3 wc = vec3(0.90, 0.80, 0.62) * (AMB * 1.1 + FIRE * uFl.z * (0.35 + 0.8 * near)) * (0.75 + 0.35 * smoothstep(1.0, 0.45, wl));
+      vec3 wc = vec3(0.90, 0.80, 0.62) * (AMB * 1.1 + FIRE * uFl.z * (0.35 + 0.8 * near)) * (0.75 + 0.35 * ssd(1.0, 0.45, wl));
       wc += FIRE * uFl.z * 0.12 * exp(-pow((wl - 0.85) / 0.10, 2.0));                           // the thin edge glows
       top = mix(top, wc, wax);
       col = mix(col, top, cov1);
@@ -1460,10 +1687,7 @@ void main() {
       wc += vec3(1.0, 0.55, 0.22) * uFl.z * 0.85 * exp(-dr / 0.022) * lean * (0.6 + 0.4 * side);
       wc += c4.rgb * vec3(1.0, 0.60, 0.30) * uFl.z * (0.55 * exp(-dr / 0.09) + 0.12) * (0.5 + 0.5 * side);   // the whole body glows warm, brightest at the rim
       wc += vec3(1.0, 0.62, 0.30) * uFl.z * 0.30 * exp(-dr / 0.005) * (0.4 + 0.6 * side);
-      // WR-1873 (study audit Dec 2: "the candle body is darker than the wall behind it"; the wax is 1-3 cm from the flame, so it should
-      // be the brightest surface after the flame): wax is translucent, so the flame lights it from inside. Light reaches a point of the
-      // front face by its distance to the flame's centre (inverse square, the same fall-off as the desk), warm and strongest on thin wax:
-      // the silhouette edges (side -> 0) and the top few centimetres. The window side keeps a dim cool fill so the form turns.
+      // WR-1873: translucent wax 1-3 cm from the flame: inverse-square light by the distance to the flame, strongest on thin wax.
       vec3 lw = vec3(fc.x - p.x, fc.y - p.y, -cr * side);
       float trans = ${gf(WAX_TRANS)} / (dot(lw, lw) + 0.0030);
       wc += c4.rgb * vec3(1.0, 0.64, 0.34) * uFl.z * (trans * (0.65 + 1.1 * pow(1.0 - side, 1.5)) + 0.05);
@@ -1485,7 +1709,7 @@ void main() {
           vec2 bd2 = vec2(p.x - dcx, p.y - yF) / (1.55 * ww);
           float rn = p.y > yF ? abs(p.x - dcx) / dw2 : 9.0;
           float dm2 = min(rn, length(bd2));
-          float dcov2 = clamp((1.0 - dm2) * dw2 / uPx + 0.5, 0.0, 1.0) * step(p.y, top + uPx);
+          float dcov2 = clamp((1.0 - dm2) * dw2 / uPx + 0.5, 0.0, 1.0) * step(p.y, top + uPx) * min(2.0 * dw2 / uPx, 1.0);   // a sinking ridge fades out, no 1 px line
           if (dcov2 > 0.0) {
             float du2 = clamp(rn < length(bd2) ? (p.x - dcx) / dw2 : bd2.x / max(length(bd2), 1e-4), -1.0, 1.0);
             float dh2 = sqrt(max(1.0 - dm2 * dm2, 0.0));
@@ -1575,14 +1799,93 @@ void main() {
       }
     }
   }
+  // WR-1869: the turning leaf: its cross section (uLx, uLz, candle.js leafPoly) extruded along the book's depth; the nearest hit wins,
+  // shaded by paperShade. Front: the right page's marks, back: the next left page's; the far face is lit through.
+  if (uLeafT.x > 0.5) {
+    float hwL = uTent.z, DbL = uTentD, pbL = uTent.w;
+    vec2 lp2 = p - uTent.xy;
+    if (abs(lp2.x) < hwL * 1.08 && lp2.y > -0.01 && lp2.y < hwL * 1.2 + DbL + 0.03) {
+      float bestV = 9.0, bestS = 0.0; vec2 bestT = vec2(1.0, 0.0);
+      for (int k = 0; k < ${LEAF.N}; k++) {
+        vec4 qx0 = uLx[k / 4], qz0 = uLz[k / 4], qx1 = uLx[(k + 1) / 4], qz1 = uLz[(k + 1) / 4];   // loop-index expressions only (WebGL 1 constant-index rule)
+        int c0 = k - 4 * (k / 4), c1 = (k + 1) - 4 * ((k + 1) / 4);
+        float x0 = c0 == 0 ? qx0.x : c0 == 1 ? qx0.y : c0 == 2 ? qx0.z : qx0.w;
+        float z0 = c0 == 0 ? qz0.x : c0 == 1 ? qz0.y : c0 == 2 ? qz0.z : qz0.w;
+        float x1 = c1 == 0 ? qx1.x : c1 == 1 ? qx1.y : c1 == 2 ? qx1.z : qx1.w;
+        float z1 = c1 == 0 ? qz1.x : c1 == 1 ? qz1.y : c1 == 2 ? qz1.z : qz1.w;
+        if (lp2.x >= min(x0, x1) - 0.6 * uPx && lp2.x <= max(x0, x1) + 0.6 * uPx) {
+          float dxs = x1 - x0;
+          float u = abs(dxs) > 1e-5 ? clamp((lp2.x - x0) / dxs, 0.0, 1.0) : 0.5;
+          float s = (float(k) + u) / ${gf(LEAF.N)};
+          float zz = mix(z0, z1, u);
+          float v = (lp2.y - zz) / DbL;
+          float cv = (1.0 - uLeafT.y) * 0.32 * pbL * smoothstep(0.80, 1.0, s) * (1.0 - smoothstep(0.0, 0.5, clamp(v, 0.0, 1.0)));   // the right page's curled corner lifts with the leaf
+          v = (lp2.y - zz - cv) / DbL;
+          if (v > ${gf(LEAF.INSET)} && v < ${gf(1 - LEAF.INSET)} && v < bestV) { bestV = v; bestS = s; bestT = normalize(vec2(dxs, z1 - z0) + vec2(1e-6, 0.0)); }
+        }
+      }
+      if (bestV < 9.0) {
+        vec2 n0 = vec2(-bestT.y, bestT.x);
+        bool front = n0.y >= 0.0;
+        vec3 nv = normalize(vec3(front ? n0 : -n0, 0.0));
+        vec3 ldrL = vec3(fc.x - p.x, uFlame.w - uTent.y, (uCandle.y - uTent.y - 0.5 * DbL) * 3.0);
+        float nearL = 0.05 / (dot(ldrL, ldrL) + 0.02);
+        vec3 ldnL = normalize(ldrL);
+        vec3 mkL = front ? pageInk(1.0, bestS, bestV, uPage2.z, 99.0, 1.0) : pageInk(-1.0, bestS, bestV, uPage2.w, 99.0, 1.0);
+        mkL.x *= front ? 1.0 : 0.55;
+        vec3 lc = paperShade(bestS, front ? 1.0 : -1.0, bestV, nv, ldnL, nearL, p, mkL) * foreEdge(bestS, front ? 1.0 - uLeafT.y : uLeafT.y);   // front: leaves the right page's shade as it lifts; back: lands on the left page's
+        lc += vec3(1.0, 0.62, 0.30) * uFl.z * 1.6 * nearL * (0.25 + max(dot(-nv, ldnL), 0.0)) * vec3(0.78, 0.69, 0.52);   // the flame shining through the sheet
+        float lcov = clamp((bestV - ${gf(LEAF.INSET)}) * DbL / uPx + 0.5, 0.0, 1.0) * clamp((${gf(1 - LEAF.INSET)} - bestV) * DbL / uPx + 0.5, 0.0, 1.0);
+        // a soft shade where the leaf rises off the page, so it does not look pasted
+        col = mix(col, lc, lcov);
+      }
+    }
+  }
+  // WR-1869: the pen over the right page: the nib is where the ink is laid (uPen.xy, candle.js penPoint), lifts between words, leans
+  // further as the hand moves right (uPen2.y); a soft shadow and the writing hand's heel follow; eased in and out (studyAt).
+  if (uPen.z > 0.002) {
+    float en = uPen.z, lift = uPen.w;
+    vec2 sp = uPen.xy;                                           // where the nib touches the page
+    vec2 tip = vec2(sp.x, sp.y + lift);
+    vec2 ax = vec2(sin(uPen2.y), cos(uPen2.y)), pr = vec2(-ax.y, ax.x);   // along the barrel (up and to the right, away from the writer's hand), across it
+    // its shadow on the page (softer the higher the pen is) and the heel of the writing hand resting below and to the right of the nib
+    vec2 sb = sp + vec2(0.004, -0.003), sd = normalize(vec2(ax.x, ax.y * 0.32));
+    float ds = length(p - sb - sd * clamp(dot(p - sb, sd), 0.0, 0.040));
+    float shK = en / (1.0 + 80.0 * lift);
+    col *= 1.0 - 0.30 * shK * exp(-pow(ds / (0.0042 + 0.9 * lift), 2.0));
+    vec2 he = (p - (sp + vec2(0.040, -0.016))) / vec2(0.034, 0.011);
+    col *= 1.0 - 0.13 * en * exp(-dot(he, he) * 1.4) * (0.55 + 0.45 * uPen2.x);
+    vec2 q = p - tip;
+    float al = dot(q, ax), ac = dot(q, pr);
+    float LP = 0.115, hwA;
+    // a fountain pen: a gold nib, a black grip, a gold ring, a lacquered barrel, a gold cap ring (zones along the axis, hw = half width)
+    if (al < 0.017) hwA = 0.0041 * pow(max(al, 0.0) / 0.017, 0.75);
+    else if (al < 0.042) hwA = 0.0041 + 0.0004 * (al - 0.017) / 0.025;
+    else hwA = 0.0056 - 0.0005 * smoothstep(0.105, LP, al);
+    if (al > -uPx && al < LP + uPx) {
+      float pc = clamp((hwA - abs(ac)) / uPx + 0.5, 0.0, 1.0) * clamp(al / uPx + 0.5, 0.0, 1.0) * clamp((LP - al) / uPx + 0.5, 0.0, 1.0);
+      vec3 base = vec3(0.20, 0.030, 0.040); float gold = 0.0;                 // the barrel: dark red lacquer
+      if (al < 0.017) { base = vec3(0.86, 0.66, 0.26); gold = 1.0; if (abs(ac) < 0.00022 && al > 0.004) base *= 0.35; }   // the nib and its slit
+      else if (al < 0.040) base = vec3(0.035, 0.032, 0.034);                  // the grip: black resin
+      else if (al < 0.0455 || (al > 0.106 && al < 0.111)) { base = vec3(0.88, 0.68, 0.28); gold = 1.0; }   // gold rings
+      else if (al > 0.111) base = vec3(0.04, 0.035, 0.036);
+      float cs = clamp(ac / max(hwA, 1e-4), -1.0, 1.0);
+      vec2 toF = normalize(fc - tip);
+      float lamP = 0.25 + 0.75 * clamp(0.50 * sqrt(1.0 - cs * cs) + 0.70 * cs * dot(toF, pr), 0.0, 1.0);
+      float hs = clamp(0.75 * dot(toF, pr), -0.75, 0.75);
+      float spec = pow(max(1.0 - abs(cs - hs) * 2.2, 0.0), gold > 0.5 ? 3.0 : 7.0);
+      vec3 pc3 = base * (AMB * 1.5 + FIRE * uFl.z * (0.18 + 1.5 * lamP)) + FIRE * uFl.z * spec * (gold > 0.5 ? vec3(1.0, 0.82, 0.45) * 0.85 : vec3(1.0, 0.85, 0.70) * 0.60);
+      col = mix(col, pc3, pc * en);
+    }
+    float rq = dot(p - sp, p - sp);
+    col += vec3(1.0, 0.78, 0.44) * en * uPen2.x * (0.20 * exp(-rq / 0.000045) + 0.05 * exp(-rq / 0.0009));   // a faint warm gleam where the ink leaves the nib
+  }
   col += motes(p, fc);
   // Halo: smooth radial falloff only (L-0021: no sparkle dots, no ghost bands).
   vec2 dh = p - fc;
   float r2 = dot(dh, dh);
   col += FIRE * uFl.z * (0.20 * exp(-r2 / 0.0010) + 0.06 * exp(-r2 / 0.018));
-  // WR-1879 (audit: the grade was a 0.12 vignette and +-1/255 noise, nothing else): the camera's finish. A wide veiling glare round the
-  // flame (about 200 px, 7 % of its brightness, which also lifts the blacks next to it), a real vignette, the filmic shoulder and
-  // toe, then film noise, strongest in the shadows. The wall's and the window's softness (about 1.5 px) sits in plasterPhoto and blurBg.
+  // WR-1879: the camera's finish: veiling glare round the flame, vignette, filmic shoulder and toe, film noise (strongest in shadows).
   col += vec3(1.0, 0.74, 0.46) * uFl.z * BLOOM * exp(-sqrt(r2) / BLOOM_R);
   vec2 v = vUv - 0.5;
   col *= 1.0 - VIGNETTE * dot(v, v);
@@ -1617,7 +1920,7 @@ const steamX = new Float32Array(STEAM.STRANDS * STEAM.N), steamD = new Float32Ar
 const dripV = new Float32Array(4 * DRIPS.MAX), dripS = new Float32Array(DRIPS.MAX);   // WR-1868 uniforms
 const leafX = new Float32Array(16), leafZ = new Float32Array(16);                      // WR-1869 leaf cross section (4 vec4 each)
 const REDUCED = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;   // WR-1869: no flying leaf, the pages swap under a slow dip
-const POEM_UNIT = 9;   // WR-1869: after the plaster map's unit 8
+const POEM_UNIT = 7;   // WR-1869: after the plaster map's unit 6
 let last = candle.at(0);
 let mapDrawn = false;   // whether the last composite draw used the photographic map (loaded is not yet drawn)
 window.WA_STUDY = { candle, layout, stats: () => sim.stats(), beads: () => sim.beads(), instanced: null,
@@ -1631,7 +1934,7 @@ run({
     const pBg = program(gl, FULLSCREEN_VS, BG_FS);
     const pDrop = program(gl, DROP_VS, DROP_FS);
     const mapOk = plasterSupported(gl);
-    const poemsOk = gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS) > POEM_UNIT;   // WR-1869: a tenth sampler would not link on a 9-unit device: the pages stay blank
+    const poemsOk = gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS) > POEM_UNIT;   // WR-1869: no unit for the atlas: the pages stay blank
     const pComp = program(gl, FULLSCREEN_VS, withPlaster((poemsOk ? '#define POEM_MAP\n' : '') + COMP_FS, mapOk));
     const tri = fullscreenTriangle(gl);
     const bg = renderTarget(gl, 1, 1), hRT = renderTarget(gl, 1, 1);
@@ -1661,6 +1964,7 @@ run({
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 0]));
       const img = new Image();
       img.onload = () => {
+        if (!gl.isTexture(tex)) return;   // a lost context's texture (plaster.js)
         gl.bindTexture(gl.TEXTURE_2D, tex);
         gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
@@ -1683,7 +1987,7 @@ run({
       glCount.textures++;
       gl.bindTexture(gl.TEXTURE_2D, poemTex);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 0]));
-      Promise.resolve().then(() => fetch(new URL('poems.json', import.meta.url).href)).then((r) => r.json()).then((j) => {
+      new Promise((r) => afterLoad(r)).then(() => fetch(new URL('poems.json', import.meta.url).href)).then((r) => r.json()).then((j) => {   // after load, as the map: not page weight at load
         if (!gl.isTexture(poemTex)) return;
         const atlas = buildAtlas(setPoems(j.poems).map(rasterPoem));
         gl.bindTexture(gl.TEXTURE_2D, poemTex);
@@ -1850,6 +2154,7 @@ run({
         tri.dispose(); bg.dispose(); hRT.dispose();
         for (const k in sprites) { gl.deleteTexture(sprites[k]); glCount.textures--; }
         if (plaster) { plaster.disposed = true; gl.deleteTexture(plaster.tex); glCount.textures--; }
+        if (poemTex) { gl.deleteTexture(poemTex); glCount.textures--; }
         gl.deleteBuffer(corners); gl.deleteBuffer(ibo); glCount.buffers -= 2;
         gl.deleteProgram(pBg.prog); gl.deleteProgram(pDrop.prog); gl.deleteProgram(pComp.prog);
         glCount.programs -= 3;

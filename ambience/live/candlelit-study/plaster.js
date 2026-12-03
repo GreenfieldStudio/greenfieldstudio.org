@@ -3,16 +3,16 @@
 // git. Without it, with a file of the wrong size, or on a device with too few texture units, the wall is drawn
 // procedurally, exactly as before.
 export const PLASTER_URL = 'textures/plaster_wall.jpg';
-export const PLASTER_UNIT = 8;   // composite units 0-7 hold the exterior, the drop heights and the six prop sprites
+export const PLASTER_UNIT = 6;   // units 0-5: exterior, drop heights, four prop sprites; 7: poem atlas
 
 export const plasterSupported = (gl) => gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS) > PLASTER_UNIT;
 
-// The composite shader with or without the map's sampler (a ninth sampler would not link on an 8-unit device).
+// The composite shader with or without the map's sampler (left out where its unit does not exist).
 export const withPlaster = (fsSrc, on) => (on ? '#define PLASTER_MAP\n' + fsSrc : fsSrc);
 
 const isPot = (n) => Number.isInteger(n) && n > 0 && (n & (n - 1)) === 0;
 
-// Runs fn once the page has loaded, so the map is not part of the page weight at load (the website's 300 KB rule).
+// Runs fn once the page has loaded, so the map is not part of the page weight at load (the page-load gate, tools/loadsize.mjs).
 export function afterLoad(fn, doc = globalThis.document, win = globalThis) {
   if (!doc || doc.readyState === 'complete') fn();
   else win.addEventListener('load', fn, { once: true });

@@ -82,3 +82,15 @@ Poly Haven (https://polyhaven.com) grey_plaster_03, licence CC0 1.0 (https://pol
 - `grey_plaster_03_nor_gl_1k.jpg` (surface normal), 467515 bytes: https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/grey_plaster_03/grey_plaster_03_nor_gl_1k.jpg
 
 Stored in the visitor's browser (never sent anywhere): `wa-mix-candlelit-study` (sound-mix slider levels), same kind as the rain scene's; the privacy page's live-scene line covers it.
+
+# Candlelit Study update, 2026-12-03 (WR-1552, website-ready phase B)
+
+Package `web-ambient-2026-12-03` (scenes candlelit-study and rain-window), built from web-ambient commit `25fb105`
+(branch `claude/wr1552-plaster`, PR https://github.com/GreenfieldStudio/web-ambient/pull/2 including PR 4), MANIFEST sha256 verified.
+
+- Taken in: the study files that changed since the last take-in: `candle.js`, `contents.json` (three books), `drawn.md`, `plaster.js` (map on
+  texture unit 6, so 8-unit devices draw it) and `scene.js` (desk edge and back lip, shadows, shelf, sill, rainy window). The other study files,
+  the hub and `links.json` already equal the package.
+- Not taken, as before: `shared/*` and the rest of `rain-window/`. `rain-window/drops.js` is unchanged by this update (its `dropPow`, `trailW`
+  and `beads()` additions are already here; it keeps the WR-1272 fixes the package's copy lacks).
+- The plaster map is unchanged (sha256 `ab5c19465910d2dc8e2cf4c9b1643a2d0541259b1c1251346d2b57015cb75a1f`), same sources and licence as above.

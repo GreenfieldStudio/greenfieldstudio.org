@@ -158,22 +158,30 @@ export function steamAt(key, t) {
 // jamb), and the lintel and the right jamb hide the glass behind them. LP: how far the stone sill projects in front of the
 // wall (the same share, towards the camera), SILL_T its front face's height, HORN how far it extends past the opening.
 export const REVEAL = { S: 0.07, VPY: 1.1, LP: 0.05, SILL_T: 0.016, HORN: 0.02, DEPTH: 0.12 };
+// WR-1884: ONE horizon (y = REVEAL.VPY, above the frame) for every horizontal surface: sill, desk and shelf. A unit of depth is drawn
+// deskDepthK(y) units up the screen at height y: 1/3 at the desk's middle (y 0.12, the desk's own foreshortening), less the higher it
+// sits. Every board is below the horizon, so each shows its TOP face and front edge, never its underside.
+export const DEPTH_K0 = 1 / (3 * (REVEAL.VPY - 0.12));
+export const deskDepthK = (y) => (REVEAL.VPY - y) * DEPTH_K0;
+// WR-1882 (owner Dec 2, Q43): what lies on the desk right of the candle (pane units: x from the candle's, y the desk point on screen;
+// a prop's height adds to y). scene.js bakes these in; tools/study_desk_test.mjs checks them. Scale: the candle's 7 cm is 0.063.
+export const DESK_PROPS = {
+  matchbox: { x: 0.318, y: 0.100, ang: 0.30, hx: 0.023, hy: 0.016, h: 0.015, drawer: { dx: 0.0215, hx: 0.0215, hy: 0.0145, h: 0.0105 } },
+  letter: { x: 0.165, y: 0.066, env: { hx: 0.078, hy: 0.046, ang: 0.10, h: 0.0020 }, sheet: { dx: 0.034, dy: 0.008, hx: 0.060, hy: 0.040, ang: -0.08, h: 0.0034 } },
+  ink: { x: 0.165, y: 0.205, r: 0.024, h: 0.036 },
+  pen: { x0: 0.247, y0: 0.150, x1: 0.375, y1: 0.172, r: 0.005 },
+  glasses: { x: 1.000, y: 0.090, rx: 0.025, gap: 0.072 },
+};
+// The desk's back lip (height) and the shelf under the print: the plank's front-top edge y, width from the right edge, front face height,
+// depth D (so its top face is deskDepthK(Y) * D high), the books' spine plane BASE of the way back from the front edge and their depth BD
+// (top faces), books (x from the plank's left end, width, height, lean in x per unit of height; the 4th leans on the 3rd).
+export const LIP_H = 0.0105;
+export const SHELF = { Y: 0.335, W: 0.40, THICK: 0.020, D: 0.16, BASE: 0.30, BD: 0.11, BOOKS: [[0.030, 0.040, 0.120, 0], [0.080, 0.030, 0.104, 0], [0.115, 0.046, 0.130, 0], [0.180, 0.034, 0.093, -0.20]],
+  POT: { x: 0.275, h: 0.065 } };
 // Where the glass-plane point (x, y) is drawn, and its inverse (scene.js glassP is the inverse).
 export function glassDrawn(x, y, aspect) {
   const vx = 0.5 * aspect, vy = REVEAL.VPY;
   return [vx + (x - vx) * (1 - REVEAL.S), vy + (y - vy) * (1 - REVEAL.S)];
-}
-export function glassOf(x, y, aspect) {
-  const vx = 0.5 * aspect, vy = REVEAL.VPY;
-  return [vx + (x - vx) / (1 - REVEAL.S), vy + (y - vy) / (1 - REVEAL.S)];
-}
-// The visible reveal around a window win (layout().win) on a canvas of this aspect, in pane units: the sill surface's height
-// above the glass, and the left and right jamb widths (0 when the jamb faces away from the camera) at mid height.
-export function revealSizes(win, aspect) {
-  const bottom = glassDrawn(win.cx, win.sill, aspect)[1] - win.sill;
-  const left = glassDrawn(win.x0, 0.5 * (win.sill + win.spring), aspect)[0] - win.x0;
-  const right = win.x1 - glassDrawn(win.x1, 0.5 * (win.sill + win.spring), aspect)[0];
-  return { bottom: Math.max(bottom, 0), left: Math.max(left, 0), right: Math.max(right, 0) };
 }
 
 // Dust motes (QD 2026-10-27 fix 7): three layers of specks in the air between the camera and the wall, seen only where
@@ -267,18 +275,12 @@ export function layout(aspect) {
     // WR-1865: y1 is the top of the highest back corner (BOOKS: 0.079 high plus the depth 0.169 / 3, and a little), no longer
     // the 0.08 of three flat spines; x0..x1 and the front line y0 are as before.
     books: { x0: candleX + 0.50, x1: candleX + 0.74, y0: 0.10, y1: 0.240 },   // off the right edge on phones
-    // In-use things (QD 2026-10-25 fix 1): a glazed cup of tea beside the books, its old ring on the desk in front, and a
-    // book left open face down to the candle's left (a tent: ridge x, desk y, half width, ridge height, depth seen on
-    // screen). Both stand nearer the viewer than the candle and beyond the warm pool's crest (a prop on the crest has a
-    // bright ring on its candle side, tools/contact.py, Oct 26); off the edges on phones, like the books.
-    // QD 2026-10-26 fix 6: the open book sat in the bottom left corner (5 % in); its left edge now lies 15 % of a 16:9
-    // frame's width in, a little further back on the desk.
+    // A glazed cup of tea beside the books (QD 2026-10-25 fix 1); off the right edge on phones, like them.
     cup: { x: candleX + 0.83, base: 0.12, r: 0.030, h: 0.062 },
-    // WR-1552 item 2: the open book is drawn by the shader (no sprite). x, y0: centre of its front edge on the desk; hw: half
-    // the width over the two boards; h: the page block's crest height above the board; dd: the book's depth on screen.
-    // WR-1869 round 2 (owner Dec 2: readable poems): the page is read at the live tier, so the book is larger: a half width of
-    // 0.31 where the desk has room (the gap left of the saucer, 0.14 from the candle), as the same camera sees it (depth and crest scale with the width).
-    tent: ((hw) => ({ x: candleX - 0.14 - hw, y0: 0.04, hw, h: 0.13 * hw, dd: 0.58 * hw }))(Math.min(0.31, Math.max(0.15, (candleX - 0.14 - 0.04) / 2))),
+    // The open book (WR-1552, drawn by the shader). x, y0: centre of its front edge on the desk; hw: half the width over the
+    // boards; h: the page block's crest above the board; dd: depth on screen. As large as the desk left of the saucer allows,
+    // up to 0.31 (WR-1869: readable poems); on narrow windows it stays on screen and runs on below the saucer.
+    tent: ((hw) => ({ x: Math.max(hw + 0.005, candleX - 0.14 - hw), y0: 0.04, hw, h: 0.13 * hw, dd: 0.58 * hw }))(Math.min(0.31, Math.max(0.15, (candleX - 0.14 - 0.04) / 2))),
     // An old drip down the pillar's left face (QD 2026-10-25 fix 2): centre x, length below the rim, half width at the
     // rim, radius of the bead at its foot (about 100 x 24 px on a 4K frame; QD 2026-10-26 fix 4 thickened it from 18 px).
     drip: { x: candleX - 0.55 * cr, len: 0.048, w: 0.0055, bead: 0.0066 },
@@ -337,11 +339,11 @@ export function poolAt(t) { return burnedM(t) / MELT.MAX_M; }
 // slot index in the hash, so the start times do not repeat and nothing wraps; random access, ?t0= needs no replay). It runs down
 // the pillar's front face for RUN_S (decelerating), then sets (solid 0 -> 1 over SOLID_S). It stays on the pillar as a ridge until
 // the rim has burnt down to its foot, or until LIFE_S after its start (it sinks back into the body over the last FADE_S);
-// BACK slots of SLOT_S are scanned, so BACK * SLOT_S must stay >= LIFE_S (14 * 900 s = 3.5 h). nx: across the front face (-1 left edge .. +1 right), len: how far it has run (pane units),
+// BACK slots of SLOT_S are scanned: (BACK - 1) * SLOT_S >= LIFE_S, or a drip leaves the scan still visible. nx: across the front face (-1 left edge .. +1 right), len: how far it has run (pane units),
 // drop: how far the rim had dropped when it started (its top hangs that far below the unburnt rim), w: half width (pane units).
 // A set ridge is warmed and sinks back into the body between LIFE_S - FADE_S and LIFE_S after its start (its width goes to 0).
 export const DRIPS = { SLOT_S: 900, P: 0.5, RUN_MIN_S: 150, RUN_MAX_S: 420, LEN_MIN_M: 0.012, LEN_MAX_M: 0.026, NX: 0.78,
-  W_MIN: 0.0026, W_MAX: 0.0042, SOLID_S: 90, LIFE_S: 3.5 * 3600, FADE_S: 3600, BACK: 14, MAX: 6 };
+  W_MIN: 0.0026, W_MAX: 0.0042, SOLID_S: 90, LIFE_S: 3.5 * 3600, FADE_S: 3600, BACK: 15, MAX: 6, PUSH_S: 600 };
 export function dripIn(key, s) {
   if (s < 0 || h01(key, 100, s) >= DRIPS.P) return null;
   const r = (ch) => h01(key, ch, s);
@@ -354,6 +356,14 @@ export function dripIn(key, s) {
   };
 }
 const sstep = (a, b, x) => { const u = Math.min(Math.max((x - a) / (b - a), 0), 1); return u * u * (3 - 2 * u); };
+// The shader holds DRIPS.MAX ridges: one with MAX newer drips would vanish in one step, so it sinks over PUSH_S before the MAXth starts.
+function pushed(key, s, t) {
+  for (let q = s + 1, n = 0; q * DRIPS.SLOT_S <= t + DRIPS.PUSH_S; q++) {
+    const d = dripIn(key, q);
+    if (d && ++n === DRIPS.MAX) return sstep(d.t0 - DRIPS.PUSH_S, d.t0, t);
+  }
+  return 0;
+}
 // The drips on the pillar at time t, newest first (at most DRIPS.MAX): started, and their foot is still above the rim.
 export function dripsAt(key, t) {
   if (!Number.isFinite(t) || t < 0) t = 0;
@@ -363,7 +373,7 @@ export function dripsAt(key, t) {
     if (!d || d.t0 > t) continue;
     const age = t - d.t0, u = Math.min(age / d.run, 1), len = d.lenM * SCALE * (1 - (1 - u) ** 2.2), drop = meltDrop(d.t0);
     if (drop + len < burnNow) continue;               // the rim has burnt down past its foot: it is gone
-    const sink = 1 - sstep(DRIPS.LIFE_S - DRIPS.FADE_S, DRIPS.LIFE_S, age);
+    const sink = (1 - sstep(DRIPS.LIFE_S - DRIPS.FADE_S, DRIPS.LIFE_S, age)) * (1 - pushed(key, s, t));
     if (sink <= 0) continue;
     out.push({ nx: d.nx, len, drop, w: d.w * sink, solid: sstep(d.run, d.run + DRIPS.SOLID_S, age), age });
   }
