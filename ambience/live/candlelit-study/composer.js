@@ -1,5 +1,5 @@
-// Candlelit Study: the generative composer behind the piano mode (WR-1871, rework after the owner's 1 of 5, Dec 2:
-// "too simplistic and sporadic ... more deeper, piano is the main factor"). Pure code, no audio: it writes the notes, piano.js
+// Candlelit Study: the generative composer behind the piano mode (WR-1871, reworked to be deeper and less simplistic and
+// sporadic: the piano is the main thing). Pure code, no audio: it writes the notes, piano.js
 // plays them. Original composition by rule; no sample, no recording, no known melody, no AI music, no voices.
 //
 //   one cycle = 4 to 8 chords (6 or 8 beats each, about 56 beats a minute, a slow drift and a ritardando at the cycle end)

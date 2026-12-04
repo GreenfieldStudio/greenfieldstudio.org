@@ -124,10 +124,11 @@
           if (!html) return;
           const doc = new DOMParser().parseFromString(html, 'text/html');
           doc.querySelectorAll('script[type="module"][src], link[rel="modulepreload"][href], link[rel="stylesheet"][href]').forEach((el) => {
-            const href = new URL(el.getAttribute('src') || el.getAttribute('href'), base).href;
+            const url = new URL(el.getAttribute('src') || el.getAttribute('href'), base);
+            if (url.origin !== base.origin) return; // the game's own files only: this page's policy blocks a third-party prefetch
             const l = document.createElement('link');
             l.rel = 'prefetch';
-            l.href = href;
+            l.href = url.href;
             document.head.appendChild(l);
           });
         })

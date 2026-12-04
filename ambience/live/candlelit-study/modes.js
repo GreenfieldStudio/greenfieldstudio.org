@@ -15,7 +15,7 @@
 export const MODE_KEY = 'wa-mode-candlelit-study';
 export const MODES = [{ id: 'rain', label: 'Rain' }, { id: 'piano', label: 'Piano' }];
 // The levels of each mode. Rain: the page's default mix, piano off. Piano: the piano alone, no rain, no wind, no room
-// tone, no candle sputter (the owner's Dec 2 note: the background noise was unbearable, the piano is the main factor).
+// tone, no candle sputter (any background noise gets in the way here: the piano is the main thing).
 export const MODE_MIX = { rain: { rain: 1, wind: 0.5, room: 1, piano: 0 }, piano: { rain: 0, wind: 0, room: 0, piano: 1 } };
 // What a visitor reads under the mode buttons (only what is really there; claims_check scans this string).
 export const MODE_NOTE = {

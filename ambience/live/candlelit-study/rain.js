@@ -1,7 +1,7 @@
 // Candlelit Study: the rain on its window (WR-1898). Pure DSP, used by ./sound.js only. It is the study's own copy of the
 // rain voice, so the study no longer changes when the rain-window page's sound does (and the other way round).
-// Base: the rain-window voice of web-ambient 177f740 (rated 4 of 5). On top of it, clip "C" of the owner's listening card
-// of Thu Dec 3 2026 ("rain C sounds best"): less background, more drops.
+// Base: the rain-window voice of web-ambient 177f740. On top of it, variant "C" of the Dec 3 2026 listening comparison:
+// less background, more drops.
 //   rain: patter (a stereo hiss above 1.4 kHz) and a little low body, both 11 dB under the base; glass ticks (18 per
 //         second); rarer fat drops; and a layer of many soft drops (120 per second)
 //   wind: soft low gusts behind the glass, 12 dB under the base, with a gust-coupled cutoff

@@ -30,7 +30,7 @@ export function createVoice(sampleRate, seed = 'rain-window', opts = {}) {
   // Patter: two independent pink sources (wide stereo), band 1.4-9 kHz, plus a low-passed body under 700 Hz.
   const pinkL = new Pink(R('pinkL')), pinkR = new Pink(R('pinkR')), pinkB = new Pink(R('pinkB'));
   const hiL = [new OnePole(sr, 1400), new OnePole(sr, 1400)], hiR = [new OnePole(sr, 1400), new OnePole(sr, 1400)];
-  // Muffled behind glass (owner 3/5, Nov 24): two cascaded low-passes at 3.2 kHz keep the energy above 6 kHz small.
+  // Muffled behind glass: two cascaded low-passes at 3.2 kHz keep the energy above 6 kHz small.
   const loL = [new OnePole(sr, 3200), new OnePole(sr, 3200)], loR = [new OnePole(sr, 3200), new OnePole(sr, 3200)];
   const bodyLp = [new OnePole(sr, 700), new OnePole(sr, 700)], bodyHp = new OnePole(sr, 70);
   const shimmerL = new Drift(R('shimmerL'), sr, { lo: 0.85, hi: 1.15, every: 1.6, glide: 0.6 });
