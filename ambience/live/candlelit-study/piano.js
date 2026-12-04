@@ -13,7 +13,7 @@ import { rng } from '../shared/prng.js';
 export const FIRST_AFTER_S = 2.0; // the first bass note comes this long after the piano is switched on (the page's own fade-in is 2 s)
 
 export const DAMP_TO = 0.03, DAMP_S = 0.6, DAMP_AFTER_S = 0.05;
-export const MAX_HELD = 8, A_COMP = 0.7, LEVEL_K = 0.105, LEAD_DB = 3;
+export const MAX_HELD = 8, A_COMP = 0.7, LEVEL_K = 0.105, LEAD_DB = 3, PHASE_SPREAD = 0.5;
 // LEVELER: what is more than lead_db over the 2 s level (A-like sidechain, 12 ms ahead) is turned down at ratio 6.
 // MACRO: the 3 s level is pulled towards target (ratio 4, at most +-5 dB).
 export const MACRO = { target: 2.9e-4, ratio: 4, max: 10 ** (5 / 20), detect_s: 3, glide_s: 1.5, floor: 2e-6 }; // 2.9e-4 = -35.4 dBFS rms
@@ -39,6 +39,7 @@ export function makeNote(sr, r, midi, velocity, role, born) {
   const dark = 0.10 + 0.1 * Math.max(0, 1 - velocity / 0.4); // a quiet note is a darker one
   const c = [], r2 = [], a = [], b = [], gl = [], gr = [], ends = [];
   let loud2 = 0, own2 = 0, fullA2 = 0;
+  const phase = [];
   for (let s = 0; s < strings; s++) {
     const fund = f * 2 ** (r.range(-3, 3) / 1200);
     for (let k = 1; k <= partials; k++) {
@@ -47,8 +48,10 @@ export function makeNote(sr, r, midi, velocity, role, born) {
       const amp = Math.exp(-k * dark) / k ** 0.8; // hammer contact and the soft pedal darken the upper modes
       const tau = decay / (1 + 0.18 * (k - 1)), rho = Math.exp(-1 / (tau * sr)), w = 2 * Math.PI * pitch / sr;
       // Each partial starts at its own random phase and a level within +-1 dB, so two notes of one pitch are two different
-      // waveforms (not one waveform pasted twice; L-0233). y[n] = c y[n-1] - r2 y[n-2].
-      const ph = r.range(0, 2 * Math.PI), lv = amp * 10 ** (r.range(-1, 1) / 20);
+      // waveforms (not one waveform pasted twice; L-0233). The second string starts within PHASE_SPREAD of the first: with
+      // two free phases they often cancelled, and one key at one velocity came out 7 to 10 dB apart (WR-1913).
+      const ph = s > 0 && phase[k] !== undefined ? phase[k] + r.range(-PHASE_SPREAD, PHASE_SPREAD) : (phase[k] = r.range(0, 2 * Math.PI));
+      const lv = amp * 10 ** (r.range(-1, 1) / 20); // y[n] = c y[n-1] - r2 y[n-2]
       c.push(2 * rho * Math.cos(w)); r2.push(rho * rho);
       a.push(lv * Math.sin(ph)); b.push(lv * rho * Math.sin(w + ph));
       if (s === 0) { loud2 += lv * lv * 10 ** (A_COMP * aDb(pitch) / 10); own2 += lv * lv; fullA2 += lv * lv * 10 ** (aDb(pitch) / 10); }
@@ -126,7 +129,7 @@ export function createPiano(sr, seed = 'piano', opts = {}) {
   const leadMs = 10 ** (LEAD_DB / 10);
   let notes = [], queue = [], at = 0, clock = 0, nextOnset = Infinity;
   let started = 0, cycles = 0, peak = 0, maxActive = 0, pedals = 0, lowest = 127, highest = 0, soundSum = 0, soundN = 0, soundMax = 0, lastCycle = null;
-  const trace = opts.trace ? { notes: [], cycles: [], sounding: [], pedals: [] } : null;
+  const trace = opts.trace ? { notes: [], cycles: [], sounding: [], pedals: [], cuts: [] } : null; // cuts: what the cap took
 
   function load() {
     const c = composer.cycle();
@@ -137,14 +140,16 @@ export function createPiano(sr, seed = 'piano', opts = {}) {
   }
   load();
 
-  // at most MAX_HELD notes are held: the oldest one is faded out when another starts
+  // at most MAX_HELD notes are held: the oldest one is faded out when another starts. Never a left-hand note (WR-1913: it is
+  // usually the oldest, and the cap pulled it from under the chord); the pedal and its own decay end it. A chord has two.
   function enforceCap() {
     let held = 0;
     for (const nt of notes) if (!nt.fade) held++;
     while (held > MAX_HELD) {
       let old = null;
-      for (const nt of notes) if (!nt.fade && nt.born < clock && (old === null || nt.born < old.born)) old = nt;
+      for (const nt of notes) if (!nt.fade && nt.born < clock && nt.role !== 'bass' && (old === null || nt.born < old.born)) old = nt;
       if (!old) break;
+      if (trace) trace.cuts.push({ role: old.role, db: 20 * Math.log10(Math.exp(-old.n / old.tauS) * old.gd) }); // db: under its start
       old.fade = true; old.total = Math.min(old.total, old.n + Math.round(0.25 * sr)); old.rel = Math.min(old.rel, old.total - old.n); held--;
     }
   }
