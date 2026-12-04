@@ -233,11 +233,7 @@ export function stackHit(x, y) {
 }
 
 // Room layout for a canvas of the given aspect, pane units (x in [0, aspect], y up in [0, 1]).
-// The arched window stands in the wall behind the desk; the pillar candle stands on the desk in front of its lower right
-// part, so the flame is seen against the dark rainy glass; a stack of two books lies to the right.
-// A pillar's flame burns just above its rim, so the pillar shades the desk around its own base: the shadow radius on
-// the desk is R * Hc / (Hc - H) with Hc the flame centre's height (deskShadowR); the light pool lies beyond it, and the
-// translucent wax adds a faint glow inside it. The shader uses the same geometry.
+// The pillar shades the desk around its base (deskShadowR); the shader uses the same geometry.
 // WR-1893, panes taller than wide: the view's widening and least width and the front row's line on the desk (below y = 0).
 // WIDEN leaves desk under the front row for the page's own buttons (Pause all, Fullscreen).
 export const TALL = { WIDEN: 1.35, MIN_ASPECT: 0.80, ROW: -0.17 };
