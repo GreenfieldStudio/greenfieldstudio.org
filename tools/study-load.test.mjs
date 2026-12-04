@@ -130,12 +130,9 @@ test('health().failed is true after a build that throws and false after one that
   assert.equal(startRuntime({ phone: false, still: false, opts: {} }).failed, false);
 });
 
-// tools/audit.mjs needs a browser, so its own budget lines are read from the source and evaluated for every page it lists.
-test('only the Candlelit Study page has a load budget above 300 KB', () => {
+// CLAUDE.md: pages stay under 300 KB at load. tools/audit.mjs needs a browser, so its budget lines are read from the source.
+test('no page has a load budget above 300 KB', () => {
   const audit = read('tools/audit.mjs');
-  const part = (re) => re.exec(audit)[0];
-  const source = [part(/^const PAGES = \[[\s\S]*?^\];/m), part(/^const BUDGET_KB = \d+;/m), part(/^const PAGE_BUDGET_KB = .*;/m)].join('\n');
-  const choose = part(/const budget = PAGE_BUDGET_KB.*;/);
-  const got = runInNewContext(`${source}\nObject.fromEntries(PAGES.map((pg) => { ${choose} return [pg.name, budget]; }))`);
-  assert.deepEqual({ ...got }, JSON.parse(read('tools/fixtures/page-budgets.json')));
+  assert.match(audit, /^const BUDGET_KB = 300;/m);
+  assert.doesNotMatch(audit, /PAGE_BUDGET_KB/);
 });

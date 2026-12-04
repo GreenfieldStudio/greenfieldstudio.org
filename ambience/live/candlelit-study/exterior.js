@@ -1,10 +1,6 @@
 // The night outside the study window: its clocks (WR-1876).
-// Before: sky 2400 s, rain streaks 60 s and tree sway 47 s, one wrapped phase each, so the outside returned to the same
-// picture every 47 s / 60 s / 40 min. Now every exterior layer is driven by several waves with incommensurate periods
-// (no period divides another, no pair is within 18 % of each other). Each wave's phase is its own time wrapped in
-// double precision (wrapPhase), so the shader only ever sees a number in [0, 1) however long the page plays.
-// The closest-joint-return rule (no layer returns within 10 h) lives in tools/exterior_return.mjs (not loaded by the page); it measures
-// the exterior's clocks only and is not a "No Loops" claim (film_gate).
+// Every exterior layer is driven by several waves with incommensurate periods; each phase is wrapped in double precision.
+// The joint-return check is tools/exterior_return.mjs; it covers these clocks only and is not a "No Loops" claim (film_gate).
 import { wrapPhase } from '../shared/clock.js';
 import { h01, seedKey } from './candle.js';
 
