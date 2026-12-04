@@ -223,6 +223,10 @@ export function mountNight(sound, { doc = document, win = window, nav = navigato
     halted = false;
   }
 
+  // Heard after Pause all's own handler: a pause lifts a light fade; a screen asked for on a paused page stays.
+  let was = pagePaused();
+  doc.addEventListener('click', () => { const is = pagePaused(); if (is && !was) lift(); was = is; });
+
   sound.night((parts) => {
     ({ st, btn, say } = parts);
     return {
