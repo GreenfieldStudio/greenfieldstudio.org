@@ -192,8 +192,9 @@ export function motesAt(key, t) {
 }
 
 // WR-1865 (owner Dec 2: "the 3 books look sideways ... 2D, like inside a bookshelf"): the stack is three boxes lying on the
-// desk; a point's screen y is its height z plus its depth d / BOOK_DEPTH_K. Each box: centre cx, cd, half sizes hx, hd, yaw
-// in degrees, from height zb to zt, in pane units from books.x0 / books.y0. spine: 'front' long edge, 'left' short end.
+// desk, seen the way the open book is: the camera a little above the desk, looking forward and down, so a point's screen y is
+// its height z plus its depth d / BOOK_DEPTH_K. Each box: centre cx, cd, half sizes hx, hd, yaw in degrees,
+// from height zb to zt, in pane units from books.x0 / books.y0. spine: 'front' long edge, 'left' short end.
 export const BOOK_DEPTH_K = 3;
 export const BOOKS = [
   { name: 'green', cx: 0.121, cd: 0.088, hx: 0.113, hd: 0.082, yaw: 3.5, zb: 0.0, zt: 0.030, spine: 'front' },
@@ -369,8 +370,9 @@ export function dripsAt(key, t) {
 
 // WR-1869 (owner Dec 2: "a magical pencil write into the book and then pages are moving to the next"; round 2, Q40: "make the pen
 // bolder and let it write some beautiful readable poetry ... a variety of a few"). The open book is drawn by the shader
-// (scene.js); this is its clock. Per slot of SLOT_S seconds a pen writes one poem (poems.json, timed by hand.js), lifts away
-// and the leaf turns; order and timings are hashed per slot. Everything is a function of t: nothing is stored, nothing wraps.
+// (scene.js); this is its clock. Time is cut into slots of SLOT_S seconds. In every slot a pen appears above the right page
+// and writes one poem (poems.json, timed by hand.js), lifts away and the leaf turns; order and timings are hashed per slot.
+// Everything is a function of t: nothing is stored, nothing wraps.
 export const STUDY = { SLOT_S: 210, W0: [6, 36], SPEED_J: 0.08, FADE_S: 5, APPEAR_S: 3, HOLD: [12, 40], TURN: [8, 11], FRESH_S: 2.2,
   U0: PAGE.U0, U_SPAN: PAGE.U_SPAN, V_TOP: PAGE.V_TOP, V_BOT: PAGE.V_BOT };
 let POEMS = [], HAND = null;
