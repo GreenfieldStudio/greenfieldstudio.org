@@ -125,7 +125,7 @@ export function run(opts) {
         gl: st.gl, version: st.version });
       // Only a frame that drew hides the poster (BH2-3: a throw on frame 1 must leave the still and its message).
       // A scene that returns false is still warming up (rain-window spreads its warm-up over frames, WR-1272): no picture yet.
-      if (!st.shown && drew !== false) { st.shown = true; hidePoster(); st.firstFrameMs = performance.now(); }
+      if (!st.shown && drew !== false && !st.gl?.isContextLost?.()) { st.shown = true; hidePoster(); st.firstFrameMs = performance.now(); }
     } catch (e) { fail('The live scene stopped.', e); }
     if (!Number.isFinite(st.t)) st.finite = false;
   }

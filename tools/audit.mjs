@@ -61,8 +61,6 @@ const VIEWPORTS = [
   { name: 'phone', width: 360, height: 780, isMobile: true, hasTouch: true },
 ];
 const BUDGET_KB = 300; // transferred at `load`, before Play
-// WR-1895: the study shows a still of itself from the first paint; this page alone may carry 320 KB (web-ambient's gate).
-const PAGE_BUDGET_KB = { 'live-candlelit-study': 320 };
 
 let server = null;
 let BASE = arg('url', null);
@@ -221,8 +219,7 @@ for (const vp of VIEWPORTS) {
     }
     for (const e of errors) fail(where, `console: ${e.slice(0, 160)}`);
     if (thirdParty.size) fail(where, `third-party requests: ${[...thirdParty].join(', ')}`);
-    const budget = PAGE_BUDGET_KB[pg.name] ?? BUDGET_KB;
-    if (pg.name !== '404' && bytes / 1024 > budget) fail(where, `${(bytes / 1024).toFixed(0)} KB at load > ${budget} KB budget`);
+    if (pg.name !== '404' && bytes / 1024 > BUDGET_KB) fail(where, `${(bytes / 1024).toFixed(0)} KB at load > ${BUDGET_KB} KB budget`);
     rows.push({ page: pg.name, viewport: vp.name, kb: (bytes / 1024).toFixed(0), links: vp.name === 'desktop' ? dom.urls.length : '', errors: errors.length });
 
     if (SHOTS) {
