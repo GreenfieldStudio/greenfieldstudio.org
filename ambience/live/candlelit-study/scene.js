@@ -4,7 +4,6 @@
 import { run } from '../shared/core.js';
 import { fullscreenTriangle, FULLSCREEN_VS, renderTarget, glCount } from '../shared/gl.js';
 import { buildLater } from './warm.js';
-import { rng } from '../shared/prng.js';
 import { startOffset } from '../shared/clock.js';
 import { createRain, FLOATS_PER_INSTANCE, PX } from '../rain-window/drops.js';
 import { createCandle, layout, studyRain, SCALE, MOTES, motesAt, BOOKS, BOOK_DEPTH_K, STEAM, steamAt, REVEAL,
@@ -212,7 +211,7 @@ const WAX_TRANS = 0.0032;   // WR-1873: strength of the flame's light carried th
 const COMP_FS = HIGHP + `varying vec2 vUv;
 uniform sampler2D uBg, uH;
 uniform vec2 uHTexel;          // one texel of the drop target, in window uv
-uniform float uAspect, uWinAspect, uSpring, uDesk, uShadowR, uGrain;
+uniform float uAspect, uWinAspect, uSpring, uDesk, uShadowR;
 uniform vec2 uView;            // WR-1893: pane y at the picture's foot, pane height in view (candle.js layout view): 0, 1 on wide panes
 uniform float uRoom;           // WR-1874: the room's soft light, 1 +- a few percent, following the flame (smoothed, 0.3-3 Hz)
 uniform float uSpill;          // WR-1881: the cool window spill, about 1 (exterior.js spillLevel); 0 with ?spill=0
@@ -775,8 +774,11 @@ vec3 revealCol(vec2 p, vec3 plaster) {
   return c;
 }
 // WR-1879: the finish: BLOOM the glare's share of the flame at its centre over BLOOM_R (0.185 = 200 px at 1080p), VIGNETTE (corners
-// lose 17 %), FILM_NOISE the shadow noise std (study_realism_test gates 1.5-2.5 %).
-const float BLOOM = 0.07, BLOOM_R = 0.185, VIGNETTE = 0.35, FILM_NOISE = 0.024;
+// lose 17 %), DITHER the still pattern against banding in the dark gradients (at most 1/255 either way).
+const float BLOOM = 0.07, BLOOM_R = 0.185, VIGNETTE = 0.35, DITHER = 1.0 / 255.0;
+// WR-1910: a hash of the pixel's own position only (no time), so the dither stands still. It adds hash2 to a second hash:
+// either one alone shows a repeat across a screen's pixels (hash2 every 100 rows).
+float stillHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z + hash2(p)); }
 // A filmic response: the toe sinks the darkest tones a little (to 0.86x), the shoulder rolls everything above 0.58 off towards 1
 // (no clipped orange: a bright pool goes cream) and a bright highlight loses a third of its saturation, as on film.
 vec3 filmic(vec3 x) {
@@ -1887,14 +1889,13 @@ void main() {
   vec2 dh = p - fc;
   float r2 = dot(dh, dh);
   col += FIRE * uFl.z * (0.20 * exp(-r2 / 0.0010) + 0.06 * exp(-r2 / 0.018));
-  // WR-1879: the camera's finish: veiling glare round the flame, vignette, filmic shoulder and toe, film noise (strongest in shadows).
+  // WR-1879: the camera's finish: veiling glare round the flame, vignette, filmic shoulder and toe.
   col += vec3(1.0, 0.74, 0.46) * uFl.z * BLOOM * exp(-sqrt(r2) / BLOOM_R);
   vec2 v = vUv - 0.5;
   col *= 1.0 - VIGNETTE * dot(v, v);
   col = filmic(col);
-  float lm = dot(col, vec3(0.2126, 0.7152, 0.0722));
-  float tri = hash2(gl_FragCoord.xy + uGrain * 917.0) + hash2(gl_FragCoord.yx + uGrain * 613.0 + 11.7) - 1.0;   // triangular, std 0.408
-  col += tri * (FILM_NOISE / 0.408) * sqrt(uPx * 1080.0) * mix(1.0, 0.40, smoothstep(0.12, 0.60, lm));   // sqrt: a canvas drawn at 0.6 is stretched, which softens its noise
+  // WR-1910 (against shimmer and a washed screen on phones): no moving grain, and nothing that grows on a small canvas.
+  col += (stillHash(gl_FragCoord.xy) + stillHash(gl_FragCoord.yx + 11.7) - 1.0) * DITHER;
   gl_FragColor = vec4(col, 1.0);
 }`;
 
@@ -1915,7 +1916,6 @@ const winH = L.win.top - L.win.sill;
 const sim = createRain(Object.assign({ seed: 'candlelit-study', t0: startOffset(location.search), aspect: winAspect(L) },
   studyRain(winH, PX)));
 sim.warm(15);   // the glass is already wet at the first frame
-const grain = rng('candlelit-study-grain');
 const insts = new Float32Array(sim.maxPrims * FLOATS_PER_INSTANCE);
 const moteW = new Float32Array(4 * MOTES.LAYERS), moteE = new Float32Array(4 * MOTES.LAYERS);
 const steamX = new Float32Array(STEAM.STRANDS * STEAM.N), steamD = new Float32Array(STEAM.STRANDS * 4);
@@ -2102,7 +2102,6 @@ run({
         // WR-1868: the burn. The rim and the flame drop together (the flame stays at the wick); the shadow on the desk shrinks with them.
         const drop = meltDrop(f.t);
         gl.uniform1f(pComp.loc('uShadowR'), deskShadowR(L, drop));
-        gl.uniform1f(pComp.loc('uGrain'), grain.next());
         gl.uniform1f(pComp.loc('uRoom'), room);
         gl.uniform1f(pComp.loc('uSpill'), SPILL_ON ? spillLevel(f.t, REDUCED) * (1 + 1.6 * bolt.a) : 0);   // WR-1881: its own flicker, up a little with the lightning
         gl.uniform1f(pComp.loc('uPx'), L.view.h / Hh);
