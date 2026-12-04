@@ -64,6 +64,8 @@ export function run(opts) {
   const budget = 1000 / tier.fps;
   // ?holdscale=1 (test tools only, like ?t0= and ?tier=): keep the tier scale, so hero stills are drawn at native size.
   const holdScale = new URLSearchParams(location.search).get('holdscale') === '1';
+  // WR-1895: opts.phoneScale starts a phone on fewer pixels; quick frames climb back to the tier scale.
+  if (tier.phone && opts.phoneScale && !holdScale) st.scale = Math.min(tier.scale, opts.phoneScale);
 
   // Poster overlay and Start button. The poster is visible until the first live frame and on any fallback.
   const poster = document.createElement('div');
@@ -123,7 +125,7 @@ export function run(opts) {
         gl: st.gl, version: st.version });
       // Only a frame that drew hides the poster (BH2-3: a throw on frame 1 must leave the still and its message).
       // A scene that returns false is still warming up (rain-window spreads its warm-up over frames, WR-1272): no picture yet.
-      if (!st.shown && drew !== false) { st.shown = true; hidePoster(); st.firstFrameMs = performance.now(); }
+      if (!st.shown && drew !== false && !st.gl?.isContextLost?.()) { st.shown = true; hidePoster(); st.firstFrameMs = performance.now(); }
     } catch (e) { fail('The live scene stopped.', e); }
     if (!Number.isFinite(st.t)) st.finite = false;
   }
@@ -225,7 +227,7 @@ export function run(opts) {
         dpr: Math.min(window.devicePixelRatio || 1, tier.dpr), scale: st.scale, t: liveT(), glVersion: st.version,
         glObjects: glObjects(), heapMB: m ? m.usedJSHeapSize / 1048576 : null, errors: st.errors.slice(),
         finite: st.finite && Number.isFinite(st.t), running: st.running, gated: gated && !st.started,
-        firstFrameMs: st.firstFrameMs ?? null, scene: opts.health ? opts.health() : null };
+        firstFrameMs: st.firstFrameMs ?? null, failed: !!st.failed,scene: opts.health ? opts.health() : null };
     },
     // Accelerated long-play for tests: advance n frames of dt seconds each, drawing every frame, without rAF.
     step(n, dt) {

@@ -23,7 +23,12 @@
   /* WR-1893: never a blank stage. The static cover stands until scene.js runs; then core.js's own cover says the same while it
      is empty and alone (a failure message or the Start button replaces the words). */
   .wa-poster-msg:empty:only-child { display: block; }
-  .wa-poster-msg:empty:only-child::before { content: "Lighting the candle. The first visit can take a little while."; }
+  .wa-poster-msg:empty:only-child::before { content: "A still from the scene while the live picture is built."; }
+  /* WR-1895: a still from the scene stands under the cover from the first paint (tall panes get their own), words at its foot,
+     above the stage's own Pause and Fullscreen buttons. */
+  .wa-poster { justify-content: flex-end; padding-bottom: 68px; background-image: url(still-wide.webp); }
+  @media (max-aspect-ratio: 7/10) { .wa-poster { background-image: url(still-tall.webp); } }
+  .wa-poster-msg { background: rgba(14, 11, 8, .78); border-radius: 8px; padding: 6px 12px; }
 </style>
 <noscript><style>#first { display: none; }</style></noscript>
 </head>
@@ -32,6 +37,7 @@
 <main><div id="sound"></div><div id="card"></div>
 <noscript><p class="wa-noscript">This scene is drawn live by JavaScript, which is off in this browser. Turn it on to see the candle and the rain.</p>
 <aside class="wa-card" aria-label="Candlelit Study"><h2 class="wa-card-title">Candlelit Study</h2><p class="wa-card-text">A candle burning on a desk by a rainy window at night, with an open book, a cup of tea and a framed picture, drawn live in your browser by our own code. The plaster wall's grain comes from a CC0 plaster photograph (Poly Haven).</p><div class="wa-card-actions"><a class="wa-btn wa-btn-brass" href="https://www.youtube.com/@Greenfield.Ambience" rel="noopener">Films on the channel</a><a class="wa-btn" href="https://www.youtube.com/@Greenfield.Ambience?sub_confirmation=1" rel="noopener">Subscribe</a></div></aside></noscript></main>
+<script src="loadguard.js"></script>
 <script src="../shared/funnel.js"></script>
 <script type="module" src="scene.js"></script>
 </body>
