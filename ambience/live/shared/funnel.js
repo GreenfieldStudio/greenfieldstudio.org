@@ -1,7 +1,7 @@
 // web-ambient funnel card: title, one sentence, Watch the full film (brass; "Films on the channel" while the scene's
 // film is null), Subscribe, Wallpaper only when set.
 // No third-party requests. The only tracking parameter is the optional links.json film.utm query on the brass film button
-// (CEO order Nov 10, owner go, WR-826); it stays on the site's own film page.
+// (WR-826); it stays on the site's own film page.
 // Usage: WAFunnel.mount(el, sceneId, { base: '../../', linksUrl: '../links.json' })
 (function (root) {
   'use strict';

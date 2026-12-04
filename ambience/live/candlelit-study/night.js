@@ -1,9 +1,7 @@
 // Candlelit Study: sleep timer, sleep screen, stopped-sound button (WR-1913). Loaded after the page by scene.js.
-//   timer:  off on every visit until a time is tapped. The last FADE_S fall evenly in dB to FLOOR_DB, then zero, as
-//           AudioParam automation after the limiter; the end is a silent source's onended on the same clock. The
-//           deadline is wall time: after an interruption the fade is laid out again from what is left.
-//   screen: fades to black and stops drawing; until DIM_AT of that fade the page works as before. With the timer it
-//           comes by itself when the last fade begins, once per timer.
+//   timer:  off until tapped. The last FADE_S fall evenly in dB, as AudioParam automation after the limiter; the end is a
+//           silent source's onended. The deadline is wall time.
+//   screen: fades to black and stops drawing; until DIM_AT of that fade the page works as before.
 // `doc`, `win`, `nav` and `now` (ms) are injectable for tests.
 export const TIMES = [30, 45, 60, 0];
 export const DEFAULT_MIN = 0; // off
@@ -17,8 +15,7 @@ export const TITLE = 'Candlelit Study';
 // The timer's gain with `left` seconds to go: 1 until the last FADE_S, then linear in dB.
 export function gainAt(left) { return left >= FADE_S ? 1 : 10 ** (FLOOR_DB * (1 - Math.max(0, left) / FADE_S) / 20); }
 
-// Lays the fade out on the AudioParam `p` from context time t with `left` seconds to go. A level that differs now is glided
-// over at most a second.
+// Lays the fade out on AudioParam `p` from context time t, `left` s to go; a differing level glides over at most 1 s.
 export function layFade(p, t, left) {
   const from = p.value, g = Math.min(1, left / 2), mid = left - g;
   p.cancelScheduledValues(t);
@@ -74,8 +71,7 @@ export function mountNight(sound, { doc = document, win = window, nav = navigato
     if (note.textContent !== text) note.textContent = text;
   }
 
-  // The one place the button's "stopped" state is decided: the sound should be on, the page did not pause it, and the
-  // browser's context is not running.
+  // The one place "stopped" is decided: sound on, page not paused, context not running.
   function render() {
     const silent = !!(st && st.on && ctx && ctx.state !== 'running' && !pagePaused());
     if (silent && !stopped) {
@@ -153,14 +149,14 @@ export function mountNight(sound, { doc = document, win = window, nav = navigato
     render();
   }
 
-  // The context or the page woke or stopped: an overdue timer ends; a running one is laid out from the wall clock again.
+  // Woke or stopped: an overdue timer ends, a running one is laid out again.
   function wake() {
     if (deadline && left() <= 0.1) { finish(); return; }
     if (deadline && ctx.state === 'running') lay();
     render();
   }
 
-  // Once a second (less often in a hidden page, where nothing here is needed for the fade itself).
+  // Once a second (less often when hidden).
   function tick() {
     if (deadline) {
       if (left() <= 0) { finish(); return; }
@@ -223,6 +219,14 @@ export function mountNight(sound, { doc = document, win = window, nav = navigato
     halted = false;
   }
 
+  // Dimmed: a key only wakes the page; its repeats and keyup do nothing either.
+  let held = null;
+  const eat = (e) => { e.preventDefault(); e.stopImmediatePropagation(); };
+  doc.addEventListener('keydown', (e) => {
+    if (cover && dimmed) { held = e.code; eat(e); brighten(); } else if (e.code === held) { if (e.repeat) eat(e); else held = null; }
+  }, true);
+  doc.addEventListener('keyup', (e) => { if (e.code === held) { held = null; eat(e); } }, true);
+
   // Heard after Pause all's own handler: a pause lifts a light fade; a screen asked for on a paused page stays.
   let was = pagePaused();
   doc.addEventListener('click', () => { const is = pagePaused(); if (is && !was) lift(); was = is; });
@@ -230,8 +234,7 @@ export function mountNight(sound, { doc = document, win = window, nav = navigato
   sound.night((parts) => {
     ({ st, btn, say } = parts);
     return {
-      // The button (or the space key). A closed context is never reused, whether the sound was on, off or ended by the
-      // timer. While stopped: resume inside this gesture, and nothing else.
+      // The button (or space). A closed context is never reused. While stopped: resume inside this gesture, nothing else.
       tap() {
         lift();
         if (ctx && ctx.state === 'closed') { // it cannot be resumed: forget it, and the same tap starts a new one

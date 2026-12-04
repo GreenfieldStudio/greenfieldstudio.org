@@ -114,6 +114,19 @@ test('first publish creates gh-pages with the site, CNAME and .nojekyll', () => 
   assert.ok(!existsSync(join(SITE, '.deploy', '.git')), 'scratch repo removed');
 });
 
+test('the .well-known folder (security.txt) is published to gh-pages', () => {
+  writeSite();
+  put(join(SITE, '.well-known', 'security.txt'), 'Contact: mailto:someone@example.invalid\n');
+  const remote = bare('wellknown', NO_FORCE_HOOK);
+  try {
+    const r = deploy(remote);
+    assert.equal(r.code, 0, r.out);
+    assert.ok(files(remote).includes('.well-known/security.txt'), files(remote).join(', '));
+  } finally {
+    rmSync(join(SITE, '.well-known'), { recursive: true, force: true });
+  }
+});
+
 test('second publish with changes is one normal commit on top, history kept', () => {
   writeSite();
   const remote = bare('second', NO_FORCE_HOOK);

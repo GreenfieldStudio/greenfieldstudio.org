@@ -4,7 +4,7 @@
 // Still-air wobble plus rare draft events. Every value is a random-access function of the time t (a JS double): value
 // noise hashed with all 53 bits of the index, so nothing wraps or (long notes: web-ambient commit a94c24c)
 // repeats within any play time and ?t0= needs no replay.
-// WR-1868 (owner Dec 2: "can we make it melt slowly?"): the pillar burns down by MELT (burnedM below): about 3 mm the first hour,
+// WR-1868: the pillar melts slowly, burning down by MELT (burnedM below): about 3 mm the first hour,
 // 21 mm after nine, the rim and the flame lower together, a wax pool grows and drips run (dripsAt). Layout values stay the unburnt ones.
 // Units: metres for the flame, pane units (canvas height = 1, x in [0, aspect], y up) for the layout; SCALE converts.
 
@@ -16,17 +16,17 @@ export const ATLAS = { COLS: 2, ROWS: 4 };        // the atlas the shader sample
 
 const TWO32 = 4294967296;
 
-// WR-1877 (owner Dec 2: "I don't want it to look like a dollhouse"; audit: the candle was 125 px wide beside a 92 px cup, 1.4x its
+// WR-1877: the scene must not look like a doll's house (the candle was 125 px wide beside a 92 px cup, 1.4x its
 // width): the candle stands behind the cup on the desk, so it must read smaller. The frame is 1.09 m tall at the candle now (0.6 m
 // before), so the 70 mm pillar, its dish and its flame come out 0.55x as large on screen (69 px wide at 1080p, 0.75x the cup). The
-// flame keeps the ratio the owner chose on Dec 2 (WR-1552 item 3: its width about 0.31 of the pillar's diameter, 2.7 x as tall).
+// flame keeps its chosen ratio (WR-1552 item 3: its width about 0.31 of the pillar's diameter, 2.7 x as tall).
 export const SCALE = 0.55 / 0.6;          // pane units per metre at the candle
 export const PX4K = 1 / 2160;             // one pixel of a 4K frame, in pane units
-// WR-1552 item 3 (owner Dec 2: the flame is too small): 60 x 22 mm for this 70 mm pillar (was 35 x 10): the visible width is
+// WR-1552 item 3 (a larger flame): 60 x 22 mm for this 70 mm pillar (was 35 x 10): the visible width is
 // about 0.31 of the candle's diameter and the height 2.7 times the width. Flicker physics and light coupling unchanged.
 export const FLAME = { H: 0.060, W: 0.024 };   // still-air flame height and width, metres
 export const CANDLE = { R: 0.035, H: 0.10 };   // pillar radius and height, metres
-// WR-1860 (owner Dec 2: "candle light animation is too stiff"): the still-air motion was a 10 Hz tremble plus a 0.25 Hz drift, so
+// WR-1860 (a less stiff candle light): the still-air motion was a 10 Hz tremble plus a 0.25 Hz drift, so
 // the flame shook in place and its shape never changed. Now most of the same tip travel comes from smooth sway at 0.7-2.3 Hz
 // (SWAY), the length breathes (LEN_SWAY, WIDE) and the body bows sideways between base and tip (CURL), each a separate slow
 // value noise; the 10 Hz puff is only a small shiver on top. The tip's std stays inside the 1-4 px gate (tools/candle_test.mjs).
@@ -120,7 +120,7 @@ export function createCandle(seed = 'candlelit-study') {
   return { at, key: K };
 }
 
-// WR-1866 (owner Dec 2: "the steam of the cup can be more defined"): three thin strands of steam rise from the tea. The old
+// WR-1866 (better defined steam over the cup): three thin strands of steam rise from the tea. The old
 // steam was two sine wisps that repeated every 60 s (phase / 60) and read as one soft smear. Now each strand's sideways
 // position and its density are value noise at the delayed time t - h * RISE_S; no time reaches the shader.
 // x: sideways offset in pane units at heights j / (N - 1) of the plume; d: density 0..1 at heights j / 3.
@@ -143,8 +143,8 @@ export function steamAt(key, t) {
   return { x, d };
 }
 
-// WR-1867 (owner Dec 2: "from my perspective we are looking downwards forward from the camera, but the window looks too flat,
-// not really sitting inside the wall"): the glass and its frame lie S (a share of the distance to the camera's vanishing point)
+// WR-1867: the camera looks forward and down, and the window must sit inside the wall instead of reading flat,
+// so the glass and its frame lie S (a share of the distance to the camera's vanishing point)
 // behind the wall plane. A point g in the glass plane is drawn at vp + (g - vp) * (1 - S), vp = (aspect / 2, VPY): the point
 // the camera's forward direction runs into (VPY > 1: the horizon lies above the frame). LP: how far the stone sill
 // projects in front of the wall, SILL_T its front face's height, HORN how far it extends past the opening.
@@ -154,7 +154,7 @@ export const REVEAL = { S: 0.07, VPY: 1.1, LP: 0.05, SILL_T: 0.016, HORN: 0.02, 
 // sits. Every board is below the horizon, so each shows its TOP face and front edge, never its underside.
 export const DEPTH_K0 = 1 / (3 * (REVEAL.VPY - 0.12));
 export const deskDepthK = (y) => (REVEAL.VPY - y) * DEPTH_K0;
-// WR-1882 (owner Dec 2, Q43): what lies on the desk right of the candle (pane units: x from the candle's, y the desk point on screen;
+// WR-1882: what lies on the desk right of the candle (pane units: x from the candle's, y the desk point on screen;
 // a prop's height adds to y). scene.js bakes these in; tools/study_desk_test.mjs checks them. Scale: the candle's 7 cm is 0.063.
 export const DESK_PROPS = {
   matchbox: { x: 0.318, y: 0.100, ang: 0.30, hx: 0.023, hy: 0.016, h: 0.015, drawer: { dx: 0.0215, hx: 0.0215, hy: 0.0145, h: 0.0105 } },
@@ -191,7 +191,7 @@ export function motesAt(key, t) {
   return out;
 }
 
-// WR-1865 (owner Dec 2: "the 3 books look sideways ... 2D, like inside a bookshelf"): the stack is three boxes lying on the
+// WR-1865 (the three books must not read sideways and flat, as on a bookshelf): the stack is three boxes lying on the
 // desk, seen the way the open book is: the camera a little above the desk, looking forward and down, so a point's screen y is
 // its height z plus its depth d / BOOK_DEPTH_K. Each box: centre cx, cd, half sizes hx, hd, yaw in degrees,
 // from height zb to zt, in pane units from books.x0 / books.y0. spine: 'front' long edge, 'left' short end.
@@ -292,10 +292,10 @@ export function layout(aspect) {
 // Drop simulation options for a window winH pane units tall (sim units: window height = 1). The window is only part of
 // the view, so the drops are scaled to keep rain-window's on-screen size. px: one 1080p view pixel in pane units.
 export function studyRain(winH, px) {
-  // WR-1552 (owner Dec 2: "the rain drops are too big"): landing radii 1.1-6.9 px drawn as u^3 (mean 2.8, median 1.9, was
+  // WR-1552 (smaller rain drops): landing radii 1.1-6.9 px drawn as u^3 (mean 2.8, median 1.9, was
   // 2-9 as u^2, mean 4.3, median 3.2), so most beads are tiny (never below rain-window's 1.1 px floor: smaller specks read as
   // stars), a few are medium and only the rare large ones release and run (tools/study_trails_test.mjs: 10+ trailed heads in >= 90 %).
-  // WR-1860 (owner Dec 2: "raindrops flowing down the window are too thick"): a trail is 0.20 of its drop's radius wide (was
+  // WR-1860 (thinner trails behind the running drops): a trail is 0.20 of its drop's radius wide (was
   // 0.34: 3-4 px wide at the live tier, now 2 px or less). The number of trails is not cut: a larger release size (crit 4.9
   // instead of 4.6) already drops tools/study_trails_test.mjs to 74.8 % of samples with 10+ trailed heads (gate 90 %, L-0028).
   return { px: px / winH, rate: 2.0 * 150 * winH * winH, dropR: [1.1, 5.8], dropPow: 3, trailW: 0.20 };
@@ -309,7 +309,7 @@ export function deskShadowR(L, drop = 0) {
   return L.candle.r * hc / (hc - hr);
 }
 
-// WR-1868 (owner Dec 2: "can we make [the candle] melt slowly?"): the pillar burns down and the flame stays at the wick. The burnt
+// WR-1868 (the candle melts slowly): the pillar burns down and the flame stays at the wick. The burnt
 // length is ONE smooth, strictly increasing function of the time (a JS double): MAX_M * (1 - exp(-t / TAU_S)). It starts at about
 // 3 mm an hour (a 7 cm pillar in still air) and slows as the wick sinks into the cup it has made, so a long play never ends the
 // candle and never resets: 8.5 mm at 3 h, 15.4 at 6 h, 20.9 at 9 h, 22.5 at 10 h. Nothing in it wraps (no phase, no period).
@@ -364,8 +364,8 @@ export function dripsAt(key, t) {
   return out;
 }
 
-// WR-1869 (owner Dec 2: "a magical pencil write into the book and then pages are moving to the next"; round 2, Q40: "make the pen
-// bolder and let it write some beautiful readable poetry ... a variety of a few"). The open book is drawn by the shader
+// WR-1869: a magical pen writes into the book and the pages then turn to the next; round 2: a bolder pen writing readable
+// poetry, a few poems in turn. The open book is drawn by the shader
 // (scene.js); this is its clock. Time is cut into slots of SLOT_S seconds. In every slot a pen appears above the right page
 // and writes one poem (poems.json, timed by hand.js), lifts away and the leaf turns; order and timings are hashed per slot.
 // Everything is a function of t: nothing is stored, nothing wraps.

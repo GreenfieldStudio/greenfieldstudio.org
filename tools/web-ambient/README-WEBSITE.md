@@ -140,13 +140,26 @@ Changed here only, to port back to web-ambient before the next take-in:
   `run()` never ran and the loading words stayed for ever. Test: `tools/check-film-links.mjs`. `rain-window/scene.js` has the same
   unguarded call on `main` and is left as it is.
 
+# Page policy and comment wording, 2026-12-03 (WR-1906)
+
+Changed here only, to port back to web-ambient before the next take-in:
+
+- Comment wording (no code change) in `candlelit-study/candle.js`, `composer.js`, `hand.js`, `modes.js`, `piano.js`, `rain.js`,
+  `scene.js` (also inside shader source), `sound.js`, `rain-window/sound.js` and `shared/funnel.js`. A straight copy of those files
+  brings the old wording back; `tools/check-served-comments.mjs` (in `npm test`) then fails and names the lines.
+- The three live `index.html` files carry the site's Content-Security-Policy tag. After copying one from a package, run
+  `node tools/sync-csp.mjs`; `tools/check-csp.mjs` fails without the tag, and on inline scripts or inline event handlers.
+
 # Candlelit Study sleep timer, sleep screen and piano fixes, 2026-12-03 (WR-1913)
 
 From web-ambient branch `claude/wr1913-study-sleep` (PR https://github.com/GreenfieldStudio/web-ambient/pull/9).
 
-- Copied: `candlelit-study/night.js` (new), `piano.js`, `composer.js`. By hand: two lines in `candlelit-study/scene.js` and the `night`
-  hook in `shared/audio.js` (the website's copy is newer: do not copy it from web-ambient).
-- Weight: `night.js` is requested after `load`; with this stack merged the study page measured 299.57 KB (phone) and 298.26 KB (desktop) of 300 in `tools/audit.mjs` (Dec 4).
+- Copied: `candlelit-study/night.js` (new), `piano.js`, `composer.js` (the WR-1906 header wording of the last two is ported back
+  there). By hand: two lines in `candlelit-study/scene.js` and the `night` hook in `shared/audio.js` (the website's copy is newer:
+  do not copy it from web-ambient).
+- Weight: `night.js` is requested after `load`; merged with `main` f70077a the study page measures 299.57 KB (phone) and 298.26 KB
+  (desktop) of 300, counted as `tools/audit.mjs` counts (Dec 4). A run where `shared/links.json` (1.14 KB) arrives before `load`
+  counts it too and goes over on the phone; `main` alone does the same (299.28 KB without it).
 - The sleep timer is Off on every visit (owner, Dec 3; the choice is not stored); 30, 45 and 60 min are one tap away. With Off
   no timer ends the sound and the sleep screen never comes by itself.
 - Not fixed here: the owner's report (Dec 3) that the piano stops on a locked Android phone. Cause not reproduced.

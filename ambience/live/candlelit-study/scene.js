@@ -4,7 +4,6 @@
 import { run } from '../shared/core.js';
 import { fullscreenTriangle, FULLSCREEN_VS, renderTarget, glCount } from '../shared/gl.js';
 import { buildLater } from './warm.js';
-import { rng } from '../shared/prng.js';
 import { startOffset } from '../shared/clock.js';
 import { createRain, FLOATS_PER_INSTANCE, PX } from '../rain-window/drops.js';
 import { createCandle, layout, studyRain, SCALE, MOTES, motesAt, BOOKS, BOOK_DEPTH_K, STEAM, steamAt, REVEAL,
@@ -214,7 +213,7 @@ const WAX_TRANS = 0.0032;   // WR-1873: strength of the flame's light carried th
 const COMP_FS = HIGHP + `varying vec2 vUv;
 uniform sampler2D uBg, uH;
 uniform vec2 uHTexel;          // one texel of the drop target, in window uv
-uniform float uAspect, uWinAspect, uSpring, uDesk, uShadowR, uGrain;
+uniform float uAspect, uWinAspect, uSpring, uDesk, uShadowR;
 uniform vec2 uView;            // WR-1893: pane y at the picture's foot, pane height in view (candle.js layout view): 0, 1 on wide panes
 uniform float uRoom;           // WR-1874: the room's soft light, 1 +- a few percent, following the flame (smoothed, 0.3-3 Hz)
 uniform float uSpill;          // WR-1881: the cool window spill, about 1 (exterior.js spillLevel); 0 with ?spill=0
@@ -427,7 +426,7 @@ const float MAP_TROWEL = 0.50;     // (0.70 before WR-1860)with the map, the pro
 const float WALL_SOFT = 0.8;       // WR-1879: mip bias of every read of the plaster map
 const float FINE_TILE = 0.30;     // the fine grain read's tile in frame heights: about 1.3 px per map texel, 2160 lines
 const float FINE_BIAS = 3.5;       // it keeps only what is finer than this many mip levels, so no blotches of its own
-const float FINE_GRAIN = 0.50;  // THE grain knob (owner Dec 2: "less grain"): the share of the fine read kept on the far-right wall; 1.0 = the Dec 1 look
+const float FINE_GRAIN = 0.50;  // THE grain knob (lower = less grain): the share of the fine read kept on the far-right wall; 1.0 = the Dec 1 look
 const float FINE_SLANT = 0.50;  // the share of its lit (directional) relief kept there, on top of FINE_GRAIN
 const vec2 FINE_FADE = vec2(1.00, 1.40);   // wall x (frame heights) over which the grain changes from the Dec 1 level to FINE_GRAIN
 const float FINE_RELIEF = 0.47;    // its normal x, y to wall slope, lit by the candle (more read as combed streaks; 0.65 before WR-1860)
@@ -584,7 +583,7 @@ vec3 paintLandscape(vec2 pu, vec2 p) {
 // WR-1552 item 5: a soft warm pool (gaussian about 0.2 wide) on the desk's right end: the candle's light bounced back.
 vec3 sideFill(vec2 p) {
   vec2 d = (p - vec2(uBooks.x + 0.21, 0.145)) * vec2(1.0, 2.0);
-  return FIRE * uFl.z * 0.17 * exp(-dot(d, d) / 0.09);   // WR-1878: 0.12 -> 0.17 so the books and the cup stay readable (owner Dec 2) now the ambient is 0.72x
+  return FIRE * uFl.z * 0.17 * exp(-dot(d, d) / 0.09);   // WR-1878: 0.12 -> 0.17 so the books and the cup stay readable now the ambient is 0.72x
 }
 // WR-1552 item 2: the open book's page height at distance s from the gutter (0 fold .. 1 fore-edge), side -1 left, +1 right,
 // v 0..1 front to back: dives to the fold, crests a little out, settles; the left block is thicker, the right front corner curls.
@@ -742,7 +741,7 @@ vec4 bkShade(vec2 p) {
   }
   return vec4(col, 1.0);
 }
-// WR-1867 (owner Dec 2: the window looks "too flat, not really sitting inside the wall"): the glass and its frame lie behind the
+// WR-1867 (the window must sit inside the wall, not read flat): the glass and its frame lie behind the
 // wall plane (candle.js REVEAL). A glass-plane point g is drawn at vp + (g - vp) * (1 - RV_S), vp the camera's vanishing point
 // (the view's centre across, above the frame because the camera looks down); glassP is the inverse.
 const float RV_S = ${gf(REVEAL.S)};
@@ -777,8 +776,11 @@ vec3 revealCol(vec2 p, vec3 plaster) {
   return c;
 }
 // WR-1879: the finish: BLOOM the glare's share of the flame at its centre over BLOOM_R (0.185 = 200 px at 1080p), VIGNETTE (corners
-// lose 17 %), FILM_NOISE the shadow noise std (study_realism_test gates 1.5-2.5 %).
-const float BLOOM = 0.07, BLOOM_R = 0.185, VIGNETTE = 0.35, FILM_NOISE = 0.024;
+// lose 17 %), DITHER the still pattern against banding in the dark gradients (at most 1/255 either way).
+const float BLOOM = 0.07, BLOOM_R = 0.185, VIGNETTE = 0.35, DITHER = 1.0 / 255.0;
+// WR-1910: a hash of the pixel's own position only (no time), so the dither stands still. It adds hash2 to a second hash:
+// either one alone shows a repeat across a screen's pixels (hash2 every 100 rows).
+float stillHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z + hash2(p)); }
 // A filmic response: the toe sinks the darkest tones a little (to 0.86x), the shoulder rolls everything above 0.58 off towards 1
 // (no clipped orange: a bright pool goes cream) and a bright highlight loses a third of its saturation, as on film.
 vec3 filmic(vec3 x) {
@@ -1226,7 +1228,7 @@ void main() {
     col *= (1.0 + 0.20 * (1.0 - smoothstep(0.0022, 0.0034, dd))) * (1.0 - 0.38 * (1.0 - smoothstep(0.0, 0.0010, dd)));
     // Front edge of the desk: a lit bevel, then the darker edge face.
     if (p.y < 0.03) col *= mix(0.95, 1.25, smoothstep(0.02, 0.03, p.y));
-    // WR-1882 (owner Dec 2, Q43): ink pot and pen, a letter on its envelope with a broken seal, a matchbox with its drawer out, and
+    // WR-1882: ink pot and pen, a letter on its envelope with a broken seal, a matchbox with its drawer out, and
     // spectacles at the far end, each with a contact line and a cast shade (layout: DESK_PROPS in candle.js, tools/study_desk_test.mjs).
     {
       vec2 Fq2 = vec2(fc.x, uCandle.y * 3.0);
@@ -1396,7 +1398,7 @@ void main() {
     }
     col = mix(wallC, col, clamp((uDesk - p.y) / uPx + 0.5, 0.0, 1.0));
   }
-  // WR-1882 (owner Dec 2, Q43): a back lip along the wall, a walnut moulding 1 cm tall with a rounded top: its front face faces the
+  // WR-1882: a back lip along the wall, a walnut moulding 1 cm tall with a rounded top: its front face faces the
   // candle (brightest under the flame), the top catches a thin highlight, a dark line at its foot and a crease where the wall meets it.
   {
     float top = uDesk + LIP_H;
@@ -1569,7 +1571,7 @@ void main() {
   // The pillar: brass dish, wax body glowing through near the rim, the molten pool with the flame's highlight.
   vec2 cp = p - uCandle.xy;
   float cr = uCandle.w, rim = uCandle.z, ry = cr * 0.20;
-  // WR-1552 item 3 (owner Dec 2: the plate does not fit the candle): a chamberstick. A shallow brass saucer 2.0 candle
+  // WR-1552 item 3 (a dish that fits the candle): a chamberstick. A shallow brass saucer 2.0 candle
   // radii wide with a raised rim, a finger ring on the left, the pillar standing in a ring of pooled wax, and a contact
   // shadow on the desk (ao above). The saucer's top is an ellipse (hr x hry); its edge has a thickness (hth) that shows below.
   float hr = cr * 2.0, hry = 0.030, hth = 0.0075;
@@ -1757,7 +1759,7 @@ void main() {
       col = col * (1.0 - 0.7 * fa) + fcol * uFl.z * fa;
     }
   }
-  // Baked props (QD10 fix 2, CEO Oct 29 route): the kit's cup and open book rendered offline, relit here from the flame
+  // Baked props (QD10 fix 2): the kit's cup and open book rendered offline, relit here from the flame
   // through their normal maps, so the flicker reaches them. Soft contact shade on the desk under each, then the sprite.
   if (uSprites > 0.5) {
     for (int k = 0; k < 1; k++) {
@@ -1772,7 +1774,7 @@ void main() {
       float rb = yb - p.y;
       // WR-1893: rb is clamped inside exp: far above the cup (a tall pane stands it lower) exp overflowed and step() * inf blacked the wall.
       col += vec3(0.60, 0.55, 0.47) * (AMB * 0.8 + FIRE * uFl.z * 0.10 + 1.5 * sideFill(p)) * 0.30 * step(0.0, rb) * exp(-max(rb, 0.0) / 0.011 - pow((p.x - S.x) / (0.30 * S.z), 2.0));
-      // WR-1866 (owner Dec 2: the steam can be more defined): three thin strands rise from the tea, each a ribbon that starts narrow
+      // WR-1866 (better defined steam): three thin strands rise from the tea, each a ribbon that starts narrow
       // and sharp, widens and fades as it climbs, its sideways position and its thickness carried up from what the tea released
       // earlier (candle.js steamAt: no phase, nothing that wraps). The flame's side of each ribbon is the brighter one.
       vec2 sp = vec2(p.x - uCup.x, p.y - (uCup.y + uCup.w - 0.004));
@@ -1889,14 +1891,13 @@ void main() {
   vec2 dh = p - fc;
   float r2 = dot(dh, dh);
   col += FIRE * uFl.z * (0.20 * exp(-r2 / 0.0010) + 0.06 * exp(-r2 / 0.018));
-  // WR-1879: the camera's finish: veiling glare round the flame, vignette, filmic shoulder and toe, film noise (strongest in shadows).
+  // WR-1879: the camera's finish: veiling glare round the flame, vignette, filmic shoulder and toe.
   col += vec3(1.0, 0.74, 0.46) * uFl.z * BLOOM * exp(-sqrt(r2) / BLOOM_R);
   vec2 v = vUv - 0.5;
   col *= 1.0 - VIGNETTE * dot(v, v);
   col = filmic(col);
-  float lm = dot(col, vec3(0.2126, 0.7152, 0.0722));
-  float tri = hash2(gl_FragCoord.xy + uGrain * 917.0) + hash2(gl_FragCoord.yx + uGrain * 613.0 + 11.7) - 1.0;   // triangular, std 0.408
-  col += tri * (FILM_NOISE / 0.408) * sqrt(uPx * 1080.0) * mix(1.0, 0.40, smoothstep(0.12, 0.60, lm));   // sqrt: a canvas drawn at 0.6 is stretched, which softens its noise
+  // WR-1910 (against shimmer and a washed screen on phones): no moving grain, and nothing that grows on a small canvas.
+  col += (stillHash(gl_FragCoord.xy) + stillHash(gl_FragCoord.yx + 11.7) - 1.0) * DITHER;
   gl_FragColor = vec4(col, 1.0);
 }`;
 
@@ -1917,7 +1918,6 @@ const winH = L.win.top - L.win.sill;
 const sim = createRain(Object.assign({ seed: 'candlelit-study', t0: startOffset(location.search), aspect: winAspect(L) },
   studyRain(winH, PX)));
 sim.warm(15);   // the glass is already wet at the first frame
-const grain = rng('candlelit-study-grain');
 const insts = new Float32Array(sim.maxPrims * FLOATS_PER_INSTANCE);
 const moteW = new Float32Array(4 * MOTES.LAYERS), moteE = new Float32Array(4 * MOTES.LAYERS);
 const steamX = new Float32Array(STEAM.STRANDS * STEAM.N), steamD = new Float32Array(STEAM.STRANDS * 4);
@@ -2104,7 +2104,6 @@ run({
         // WR-1868: the burn. The rim and the flame drop together (the flame stays at the wick); the shadow on the desk shrinks with them.
         const drop = meltDrop(f.t);
         gl.uniform1f(pComp.loc('uShadowR'), deskShadowR(L, drop));
-        gl.uniform1f(pComp.loc('uGrain'), grain.next());
         gl.uniform1f(pComp.loc('uRoom'), room);
         gl.uniform1f(pComp.loc('uSpill'), SPILL_ON ? spillLevel(f.t, REDUCED) * (1 + 1.6 * bolt.a) : 0);   // WR-1881: its own flicker, up a little with the lightning
         gl.uniform1f(pComp.loc('uPx'), L.view.h / Hh);

@@ -1,4 +1,4 @@
-// WR-1869 round 2 (owner Dec 2, Q40: "make the pen bolder and let it write some beautiful readable poetry"): a single-line
+// WR-1869 round 2 (a bolder pen that writes readable poetry): a single-line
 // handwriting font, a poem layout and the pen's timeline over it, and the raster of a poem's ink into a small RGBA page. Pure
 // (no DOM, no GL, no clock): candle.js reads the timeline, scene.js uploads the raster, tools/study_poem_test.mjs checks both.
 //

@@ -1,0 +1,4 @@
+Contact: mailto:greenfieldstudiodev@gmail.com
+Expires: 2027-11-30T00:00:00Z
+Preferred-Languages: en
+Canonical: https://greenfieldstudio.org/.well-known/security.txt
