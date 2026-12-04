@@ -1,12 +1,8 @@
 // Candlelit Study: the candle's clock and the room layout. Pure (no DOM, no GL), shared by scene.js (uniforms) and
 // tools/candle_test.mjs, so the picture and the tests read the same signals from the same seed and time.
 //
-// KNOWLEDGE\PHYSICS-AND-EFFECTS.md section 2: a candle in still air is nearly steady; the ~10 Hz puff is a 1-2 mm wobble;
-// drafts bend and stretch it at 0.5-2 Hz. Checks there: flame-tip x/y std 1-4 px at 4K in still air, 5-15 px during a
-// draft, wall-patch flicker < 5 % std. So: still-air wobble (10 Hz puff + 0.25 Hz drift) plus rare draft events (about
-// one per 90 s, 3-8 s long, one sway frequency each) that lean and stretch the flame and dim it slightly (guttering).
-// Every value is a random-access function of the time t (a JS double): value noise whose lattice values hash (seed,
-// channel, integer index) with all 53 bits of the index, the same hash as fireplace/flicker.js, so nothing wraps or
+// Still-air wobble plus rare draft events. Every value is a random-access function of the time t (a JS double): value
+// noise hashed with all 53 bits of the index, so nothing wraps or (long notes: web-ambient commit a94c24c)
 // repeats within any play time and ?t0= needs no replay.
 // WR-1868: the pillar melts slowly, burning down by MELT (burnedM below): about 3 mm the first hour,
 // 21 mm after nine, the rim and the flame lower together, a wax pool grows and drips run (dripsAt). Layout values stay the unburnt ones.
@@ -84,10 +80,7 @@ export function draftIn(key, s) {
 export function createCandle(seed = 'candlelit-study') {
   const K = seedKey(seed);
   const out = { t: 0, tipX: 0, len: 1, bright: 1, draft: 0, waxX: 0, curl: 0, wide: 1 };
-  // An event lasts at most MAX_S < SLOT_S past its own slot's start plus SLOT_S, so only the current and the previous slot
-  // can be active. WR-1860: both are summed. Returning only the first one made the flame jump (up to 14 px of length in one
-  // frame at 4K) the moment the older of two overlapping drafts dropped out of the loop; each term is smooth and is 0 at
-  // both ends of its event, so their sum is continuous.
+  // Only the current and the previous slot can be active; both are summed, so the sum is continuous.
   function draftAt(t) {
     const s = Math.floor(t / DRAFT.SLOT_S);
     let env = 0, x = 0;
@@ -129,10 +122,7 @@ export function createCandle(seed = 'candlelit-study') {
 
 // WR-1866 (better defined steam over the cup): three thin strands of steam rise from the tea. The old
 // steam was two sine wisps that repeated every 60 s (phase / 60) and read as one soft smear. Now each strand's sideways
-// position and its density are NOT a function of a phase: the air carries what the tea released, so the offset at height h
-// and time t is the value noise of the strand's own channel at the delayed time t - h * RISE_S (a puff leaves the tea, then
-// climbs at the plume's speed). The shader gets 8 offsets and 4 densities per strand, already sampled; no time reaches it, so
-// nothing wraps and nothing repeats in any play time (value noise over the 53-bit index, T0 keeps the delayed time positive).
+// position and its density are value noise at the delayed time t - h * RISE_S; no time reaches the shader.
 // x: sideways offset in pane units at heights j / (N - 1) of the plume; d: density 0..1 at heights j / 3.
 export const STEAM = { STRANDS: 3, N: 8, RISE_S: 9, X_HZ: [0.32, 0.23, 0.27], AMP: 0.024, LEAN: 0.016, LEAN_HZ: 0.12,
   D_HZ: [0.21, 0.17, 0.25], T0: 1000, H: 0.19 };   // H: the plume's height on screen, pane units
@@ -156,11 +146,8 @@ export function steamAt(key, t) {
 // WR-1867: the camera looks forward and down, and the window must sit inside the wall instead of reading flat,
 // so the glass and its frame lie S (a share of the distance to the camera's vanishing point)
 // behind the wall plane. A point g in the glass plane is drawn at vp + (g - vp) * (1 - S), vp = (aspect / 2, VPY): the point
-// the camera's forward direction runs into (the horizon of a camera pitched down lies above the frame, VPY > 1). So the glass
-// opening is drawn shifted towards vp relative to the wall's opening: the sill's top surface shows below the glass (the
-// camera is above it), the jamb on the side the camera is NOT on shows (the window is left of the view centre, so its left
-// jamb), and the lintel and the right jamb hide the glass behind them. LP: how far the stone sill projects in front of the
-// wall (the same share, towards the camera), SILL_T its front face's height, HORN how far it extends past the opening.
+// the camera's forward direction runs into (VPY > 1: the horizon lies above the frame). LP: how far the stone sill
+// projects in front of the wall, SILL_T its front face's height, HORN how far it extends past the opening.
 export const REVEAL = { S: 0.07, VPY: 1.1, LP: 0.05, SILL_T: 0.016, HORN: 0.02, DEPTH: 0.12 };
 // WR-1884: ONE horizon (y = REVEAL.VPY, above the frame) for every horizontal surface: sill, desk and shelf. A unit of depth is drawn
 // deskDepthK(y) units up the screen at height y: 1/3 at the desk's middle (y 0.12, the desk's own foreshortening), less the higher it
@@ -188,11 +175,7 @@ export function glassDrawn(x, y, aspect) {
   return [vx + (x - vx) * (1 - REVEAL.S), vy + (y - vy) * (1 - REVEAL.S)];
 }
 
-// Dust motes (QD 2026-10-27 fix 7): three layers of specks in the air between the camera and the wall, seen only where
-// the candle lights them. No time reaches the shader: each layer gets a common wander (bounded, +-MOTES.WANDER cells)
-// and two small eddy vectors (+-MOTES.EDDY cells) that every mote mixes with its own hashed weights, so the specks drift
-// apart instead of moving as one sheet. All of it is value noise of the time, so cell ids stay small and nothing wraps.
-// Speeds of a few mm/s, like dust in still room air warmed by a candle.
+// Dust motes: three layers of specks, each with a bounded common wander and two eddy vectors (value noise of the time).
 export const MOTES = { LAYERS: 3, CELL: [0.020, 0.028, 0.040], WANDER: 2.0, WANDER_HZ: 1 / 40, EDDY: 0.32, EDDY_HZ: 1 / 11 };
 export function motesAt(key, t) {
   if (!Number.isFinite(t) || t < 0) t = 0;
@@ -210,12 +193,8 @@ export function motesAt(key, t) {
 
 // WR-1865 (the three books must not read sideways and flat, as on a bookshelf): the stack is three boxes lying on the
 // desk, seen the way the open book is: the camera a little above the desk, looking forward and down, so a point's screen y is
-// its height z plus its depth d divided by BOOK_DEPTH_K (the desk's own foreshortening, scene.js dz = 3 * y). Each box is a
-// rotated rectangle on the desk (x across, d away from the viewer, centre cx, cd, half sizes hx, hd, yaw in degrees, positive
-// = the right end further away) from height zb to zt, in pane units from the stack's left edge (layout().books.x0) and its
-// front edge on the desk (books.y0). Each upper book lies inside the footprint of the one below, so nothing overhangs and no
-// book floats (tools/study_look_test.mjs, tools/study_wr1865_pixels_test.mjs). spine: which end of the book carries the spine ('front' = the long edge towards
-// the viewer, 'left' = the short end on the left); the other faces show the page block between the boards.
+// its height z plus its depth d / BOOK_DEPTH_K. Each box: centre cx, cd, half sizes hx, hd, yaw in degrees,
+// from height zb to zt, in pane units from books.x0 / books.y0. spine: 'front' long edge, 'left' short end.
 export const BOOK_DEPTH_K = 3;
 export const BOOKS = [
   { name: 'green', cx: 0.121, cd: 0.088, hx: 0.113, hd: 0.082, yaw: 3.5, zb: 0.0, zt: 0.030, spine: 'front' },
@@ -254,11 +233,7 @@ export function stackHit(x, y) {
 }
 
 // Room layout for a canvas of the given aspect, pane units (x in [0, aspect], y up in [0, 1]).
-// The arched window stands in the wall behind the desk; the pillar candle stands on the desk in front of its lower right
-// part, so the flame is seen against the dark rainy glass; a stack of two books lies to the right.
-// A pillar's flame burns just above its rim, so the pillar shades the desk around its own base: the shadow radius on
-// the desk is R * Hc / (Hc - H) with Hc the flame centre's height (deskShadowR); the light pool lies beyond it, and the
-// translucent wax adds a faint glow inside it. The shader uses the same geometry.
+// The pillar shades the desk around its base (deskShadowR); the shader uses the same geometry.
 // WR-1893, panes taller than wide: the view's widening and least width and the front row's line on the desk (below y = 0).
 // WIDEN leaves desk under the front row for the page's own buttons (Pause all, Fullscreen).
 export const TALL = { WIDEN: 1.35, MIN_ASPECT: 0.80, ROW: -0.17 };
@@ -315,12 +290,7 @@ export function layout(aspect) {
 }
 
 // Drop simulation options for a window winH pane units tall (sim units: window height = 1). The window is only part of
-// the view, so the drops are scaled to keep rain-window's on-screen size (W32: at pane scale they were 1-3 px squares
-// and read as snow). The landing rate is 3.5x rain-window's on-screen density: the window is a 475x626 crop of a 1080p
-// view, and at 1x it held a median of 6 sliding heads with 60 px+ trails (QD 2026-10-23 fix 6 asks for 10+; 3.5x gives
-// 10+ in 95 % of samples, tools/study_trails_test.mjs). QD 2026-10-25 fix 5 asks for fewer, larger drops: 1.6x with
-// landing radii 2-9 px (rain-window: 1.1-5.5) halves the beads on the glass (1,614 -> 756 mean) and keeps 10+ trailed
-// heads in 97.6 % of samples. px: one 1080p view pixel in pane units.
+// the view, so the drops are scaled to keep rain-window's on-screen size. px: one 1080p view pixel in pane units.
 export function studyRain(winH, px) {
   // WR-1552 (smaller rain drops): landing radii 1.1-6.9 px drawn as u^3 (mean 2.8, median 1.9, was
   // 2-9 as u^2, mean 4.3, median 3.2), so most beads are tiny (never below rain-window's 1.1 px floor: smaller specks read as
@@ -353,13 +323,9 @@ export function meltDrop(t) { return burnedM(t) * SCALE; }
 // The wax pool in the saucer round the base: 0 at the start, towards 1 as the candle gives up its wax (share of MAX_M).
 export function poolAt(t) { return burnedM(t) / MELT.MAX_M; }
 
-// A drip: a slot of SLOT_S seconds holds one with probability P, starting at a hashed time inside the slot (all 53 bits of the
-// slot index in the hash, so the start times do not repeat and nothing wraps; random access, ?t0= needs no replay). It runs down
-// the pillar's front face for RUN_S (decelerating), then sets (solid 0 -> 1 over SOLID_S). It stays on the pillar as a ridge until
-// the rim has burnt down to its foot, or until LIFE_S after its start (it sinks back into the body over the last FADE_S);
-// BACK slots of SLOT_S are scanned: (BACK - 1) * SLOT_S >= LIFE_S, or a drip leaves the scan still visible. nx: across the front face (-1 left edge .. +1 right), len: how far it has run (pane units),
-// drop: how far the rim had dropped when it started (its top hangs that far below the unburnt rim), w: half width (pane units).
-// A set ridge is warmed and sinks back into the body between LIFE_S - FADE_S and LIFE_S after its start (its width goes to 0).
+// A drip: a slot of SLOT_S seconds holds one with probability P, at a hashed time. It runs down, sets over SOLID_S and sinks
+// back into the body over the last FADE_S of LIFE_S; (BACK - 1) * SLOT_S >= LIFE_S, or a drip leaves the scan still visible.
+// nx: across the front face (-1 .. +1), len: how far it has run, drop: rim drop at its start, w: half width (pane units).
 export const DRIPS = { SLOT_S: 900, P: 0.5, RUN_MIN_S: 150, RUN_MAX_S: 420, LEN_MIN_M: 0.012, LEN_MAX_M: 0.026, NX: 0.78,
   W_MIN: 0.0026, W_MAX: 0.0042, SOLID_S: 90, LIFE_S: 3.5 * 3600, FADE_S: 3600, BACK: 15, MAX: 6, PUSH_S: 600 };
 export function dripIn(key, s) {
@@ -401,13 +367,8 @@ export function dripsAt(key, t) {
 // WR-1869: a magical pen writes into the book and the pages then turn to the next; round 2: a bolder pen writing readable
 // poetry, a few poems in turn. The open book is drawn by the shader
 // (scene.js); this is its clock. Time is cut into slots of SLOT_S seconds. In every slot a pen appears above the right page
-// (APPEAR_S), writes that slot's poem (poems.json, laid out and timed by hand.js: word by word, line by line, lifting between
-// strokes, resting at commas and full stops), lifts away (FADE_S), and after a pause (the reader's time) the right leaf turns over
-// the fold onto the left page (TURN, slow, with its free edge trailing). Which poem a slot writes, when the pen starts, how
-// fast it goes and the pause and turn times are hashed per slot (all 53 bits of the slot index): the poems come in a shuffled
-// order, every poem once per cycle of poems (never the same one twice in a row), no two slots alike. The leaf's front is the
-// poem just written; its back is the previous poem (the left page that follows), so the book is continuous across slots and
-// the left page always shows an earlier poem, faded. Everything is a function of t: nothing is stored, nothing wraps.
+// and writes one poem (poems.json, timed by hand.js), lifts away and the leaf turns; order and timings are hashed per slot.
+// Everything is a function of t: nothing is stored, nothing wraps.
 export const STUDY = { SLOT_S: 210, W0: [6, 36], SPEED_J: 0.08, FADE_S: 5, APPEAR_S: 3, HOLD: [12, 40], TURN: [8, 11], FRESH_S: 2.2,
   U0: PAGE.U0, U_SPAN: PAGE.U_SPAN, V_TOP: PAGE.V_TOP, V_BOT: PAGE.V_BOT };
 let POEMS = [], HAND = null;
@@ -455,11 +416,8 @@ function studyIn(key, s) {
   return { poem, L, sj, w0, w1, tt0, tt1: tt0 + lerp(STUDY.TURN[0], STUDY.TURN[1], r(123)) };
 }
 // The book and the pencil at time t. reduced: prefers-reduced-motion: no leaf flies; the pages swap under a slow dip (fade 1 -> 0 -> 1).
-// Pages are poem indices (poems.json order; -1 none): leftId / rightId the two pages, frontId / backId the turning leaf's faces.
-// prog: the right page's clock (line + fraction of that line, what hand.js rasterPoem's G and B compare with; 99 = all written),
-// freshSpan: how far behind prog the ink still reads as wet, in the same units. Pen: on 0..1 (appear / fade), a (0..1 along the text
-// area), v (page depth), lift (pane units), down (1 drawing, 0.5 resting, 0 hopping). While the leaf flies the right page is the next
-// poem, blank (prog 0). The pen position follows the poem's own timeline (hand.js penAtTime).
+// Pages are poem indices (-1 none). prog: the right page's line + fraction (99 = all written); freshSpan: the wet-ink span.
+// Pen: on 0..1, a (0..1 along the text area), v (page depth), lift (pane units), down (1 drawing, 0.5 resting, 0 hopping).
 export function studyAt(key, t, reduced = false) {
   if (!Number.isFinite(t) || t < 0) t = 0;
   const s = Math.floor(t / STUDY.SLOT_S), lt = t - s * STUDY.SLOT_S;
