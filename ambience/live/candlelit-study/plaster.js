@@ -1,7 +1,5 @@
 // The study wall's photographic plaster map (WR-1552): one CC0 photograph set from Poly Haven (LICENSES.md), packed by
-// tools/plaster_map.py into textures/plaster_wall.jpg (R, G = surface normal x, y; B = tone detail). The file is not in
-// git. Without it, with a file of the wrong size, or on a device with too few texture units, the wall is drawn
-// procedurally, exactly as before.
+// tools/plaster_map.py. Without it, or with too few texture units, the wall is drawn procedurally.
 export const PLASTER_URL = 'textures/plaster_wall.jpg';
 export const PLASTER_UNIT = 6;   // units 0-5: exterior, drop heights, four prop sprites; 7: poem atlas
 
