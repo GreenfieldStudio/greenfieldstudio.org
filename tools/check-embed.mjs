@@ -3,10 +3,12 @@
 //   before a click: no iframe, nothing from YouTube in any src (only plain links), poster + fallback link present
 //   after a click:  one privacy-enhanced iframe (youtube-nocookie.com/embed/<id>), started by the click, no extras
 //   modified click: stays a plain link to YouTube (new tab); chapter link: same player, started at the chapter
+//   game stage: hovering Play prefetches the game's own files only, never a third party
 // Needs jsdom: installed here, else borrowed from the Minigolf Pro checkout (override: JSDOM_PATH=<.../jsdom/lib/api.js>).
 import { readFileSync, existsSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { beaconTag, CLOUDFLARE_BEACON_TOKEN } from './analytics.mjs';
 
 const SITE = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 async function loadJsdom() {
@@ -104,6 +106,27 @@ for (const f of films) {
   }
 }
 
+// The game stage warms the game on hover. The deployed game page also carries the visitor counter's script
+// (tools/deploy.mjs): prefetching a third party is blocked by the policy of the page that does it (default-src).
+const gamePage = `<!doctype html><link rel="stylesheet" href="./assets/a.css"><link rel="modulepreload" href="./assets/b.js">
+<script type="module" src="./assets/a.js"></script>${beaconTag(CLOUDFLARE_BEACON_TOKEN || 'x'.repeat(32))}`;
+let stages = 0;
+for (const rel of ['', 'minigolf-pro/']) {
+  const where = `/${rel} game stage`;
+  const dom = open(readFileSync(join(SITE, rel, 'index.html'), 'utf8'), `https://greenfieldstudio.org/${rel}`);
+  const { window } = dom;
+  window.fetch = async () => ({ ok: true, text: async () => gamePage });
+  window.eval(js);
+  const play = window.document.querySelector('[data-stage-wrap] [data-play]');
+  if (!play) { fail(where, 'no Play button in a stage'); continue; }
+  play.dispatchEvent(new window.Event('pointerenter'));
+  await new Promise((r) => setTimeout(r, 20));
+  const warmed = [...window.document.querySelectorAll('link[rel="prefetch"]')].map((l) => l.href).sort();
+  const want = ['a.css', 'a.js', 'b.js'].map((n) => `https://greenfieldstudio.org/play/assets/${n}`);
+  if (warmed.join(' ') !== want.join(' ')) fail(where, `hover prefetches [${warmed.join(' ')}], wanted only the game's own files`);
+  stages++;
+}
+
 if (!pages) problems.push('no film pages found');
 if (problems.length) { console.error(`check-embed: ${problems.length} problem(s)\n  ${problems.join('\n  ')}`); process.exit(1); }
-console.log(`check-embed: ${pages} film pages OK (no iframe or YouTube request before a click; youtube-nocookie.com player after; modified clicks and chapters behave)`);
+console.log(`check-embed: ${pages} film pages OK (no iframe or YouTube request before a click; youtube-nocookie.com player after; modified clicks and chapters behave); ${stages} game stages warm only the game's own files`);

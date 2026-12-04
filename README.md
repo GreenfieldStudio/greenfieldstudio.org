@@ -121,6 +121,19 @@ load on this domain), reads the commit the bundle was built from out of the bund
 records it in `play/BUILD.txt`, so `https://greenfieldstudio.org/play/BUILD.txt` always says which
 build is live.
 
+## Page headers, security.txt, served comments
+
+- **Content-Security-Policy.** Every served page except `/play/` carries it as a `<meta>` tag.
+  `tools/lib/csp.mjs` is the one place that says what a page may load. After adding a page, or changing
+  what a page loads, run `node tools/sync-csp.mjs`; `tools/check-csp.mjs` fails on a page without the
+  right tag, or with an inline script or inline event handler (put code in a `.js` file).
+- **`/.well-known/security.txt`** has an `Expires` date. `tools/check-security-txt.mjs` warns from 90
+  days before it and fails after it; renew by moving the date forward (under a year).
+- **Served comments** stay technical: `tools/check-served-comments.mjs` refuses remarks about the
+  people behind the site and review scores in `ambience/live/` and in served scripts and style sheets.
+
+All three are part of `npm test` and `npm run audit`.
+
 ## How publishing works
 
 `main` holds the source. The game build and the press downloads are generated and git-ignored.
