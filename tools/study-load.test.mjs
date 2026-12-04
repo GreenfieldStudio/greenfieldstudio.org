@@ -92,7 +92,7 @@ test('a context lost keeps the runtime\'s words, and a second early loss is not 
 });
 
 // Runs the runtime's run() on a fake browser; the globals it reads are put back afterwards.
-function startRuntime({ phone, still, opts }) {
+function startRuntime({ phone, still, opts, then }) {
   const element = () => ({ style: {}, hidden: false, textContent: '', setAttribute() {}, appendChild() {}, addEventListener() {}, remove() {} });
   const stage = element();
   const canvas = { ...element(), parentElement: stage, width: 0, height: 0, getContext: () => ({}), getBoundingClientRect: () => ({ width: 360, height: 640 }) };
@@ -109,7 +109,8 @@ function startRuntime({ phone, still, opts }) {
   const saved = Object.keys(fake).map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);
   try {
     for (const [k, value] of Object.entries(fake)) Object.defineProperty(globalThis, k, { value, configurable: true, writable: true });
-    return run({ canvas, init: () => ({ frame: () => true }), ...opts }).health();
+    const api = run({ canvas, init: () => ({ frame: () => true }), ...opts });
+    return then ? then(api) : api.health();
   } finally {
     for (const [k, d] of saved) { if (d) Object.defineProperty(globalThis, k, d); else delete globalThis[k]; }
   }
@@ -128,6 +129,16 @@ test('health().failed is true after a build that throws and false after one that
   assert.equal(bad.failed, true);
   assert.deepEqual(bad.errors, ['link failed']);
   assert.equal(startRuntime({ phone: false, still: false, opts: {} }).failed, false);
+});
+
+test('a frame drawn on a lost context is not the first frame; the next good one is', () => {
+  let lost = true;
+  const init = ({ gl }) => { gl.isContextLost = () => lost; return { frame: () => true }; };
+  startRuntime({ phone: false, still: false, opts: { init }, then: (api) => {
+    assert.equal(api.step(1, 0.016).firstFrameMs, null);
+    lost = false;
+    assert.notEqual(api.step(1, 0.016).firstFrameMs, null);
+  } });
 });
 
 // CLAUDE.md: pages stay under 300 KB at load. tools/audit.mjs needs a browser, so its budget lines are read from the source.
