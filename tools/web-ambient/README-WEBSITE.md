@@ -146,7 +146,7 @@ From web-ambient branch `claude/wr1913-study-sleep` (PR https://github.com/Green
 
 - Copied: `candlelit-study/night.js` (new), `piano.js`, `composer.js`. By hand: two lines in `candlelit-study/scene.js` and the `night`
   hook in `shared/audio.js` (the website's copy is newer: do not copy it from web-ambient).
-- Weight: `night.js` is requested after `load`; the study page measured 307 KB (phone) and 304 KB (desktop) of 320 in `tools/audit.mjs` (Dec 4).
+- Weight: `night.js` is requested after `load`; with this stack merged the study page measured 299.57 KB (phone) and 298.26 KB (desktop) of 300 in `tools/audit.mjs` (Dec 4).
 - The sleep timer is Off on every visit (owner, Dec 3; the choice is not stored); 30, 45 and 60 min are one tap away. With Off
-  the sound plays until the visitor stops it and the sleep screen never comes by itself.
+  no timer ends the sound and the sleep screen never comes by itself.
 - Not fixed here: the owner's report (Dec 3) that the piano stops on a locked Android phone. Cause not reproduced.
