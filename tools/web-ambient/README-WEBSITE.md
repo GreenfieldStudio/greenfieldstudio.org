@@ -149,3 +149,17 @@ Changed here only, to port back to web-ambient before the next take-in:
   brings the old wording back; `tools/check-served-comments.mjs` (in `npm test`) then fails and names the lines.
 - The three live `index.html` files carry the site's Content-Security-Policy tag. After copying one from a package, run
   `node tools/sync-csp.mjs`; `tools/check-csp.mjs` fails without the tag, and on inline scripts or inline event handlers.
+
+# Candlelit Study sleep timer, sleep screen and piano fixes, 2026-12-03 (WR-1913)
+
+From web-ambient branch `claude/wr1913-study-sleep` (PR https://github.com/GreenfieldStudio/web-ambient/pull/9).
+
+- Copied: `candlelit-study/night.js` (new), `piano.js`, `composer.js` (the WR-1906 header wording of the last two is ported back
+  there). By hand: two lines in `candlelit-study/scene.js` and the `night` hook in `shared/audio.js` (the website's copy is newer:
+  do not copy it from web-ambient).
+- Weight: `night.js` is requested after `load`; merged with `main` f70077a the study page measures 299.57 KB (phone) and 298.26 KB
+  (desktop) of 300, counted as `tools/audit.mjs` counts (Dec 4). A run where `shared/links.json` (1.14 KB) arrives before `load`
+  counts it too and goes over on the phone; `main` alone does the same (299.28 KB without it).
+- The sleep timer is Off on every visit (owner, Dec 3; the choice is not stored); 30, 45 and 60 min are one tap away. With Off
+  no timer ends the sound and the sleep screen never comes by itself.
+- Not fixed here: the owner's report (Dec 3) that the piano stops on a locked Android phone. Cause not reproduced.
