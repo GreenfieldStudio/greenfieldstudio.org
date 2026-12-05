@@ -28,6 +28,7 @@ export function createRain(opts = {}) {
   const [rMin, rSpread] = opts.dropR ?? [1.1, 4.4]; // landing radius (view px): rMin + rSpread * u^2
   const dropPow = opts.dropPow ?? 2;  // exponent of the size draw: higher = more tiny drops, fewer large (the study uses 3)
   const trailW = opts.trailW ?? 0.34; // a trail's half width as a share of the sliding drop's radius (WR-1860: the study draws thinner)
+  const trailCut = opts.trailCut ?? 1, trailAmp = opts.trailAmp ?? 1; // WR-1863: share of its life a trail is drawn; its height
   let aspect = opts.aspect ?? 16 / 9;
   let t = opts.t0 ?? 0;
   let uid = 1;
@@ -200,14 +201,16 @@ export function createRain(opts = {}) {
     for (let n = 0; n < gCount && p < maxPrims; n++) {
       const k = (gHead - 1 - n + L.segments) % L.segments;
       const age = (t - gBorn[k]) / gLife[k];
-      if (age >= 1) continue;
+      if (age >= trailCut) continue;
       const w = gw[k] * Math.pow(1 - age, 0.6);
       if (w < 0.25 * PX) continue;
       const len = Math.hypot(gx1[k] - gx0[k], gy1[k] - gy0[k]);
       // round caps: extend by the half-width
       const s0 = gS0[k] - w / PX, s1 = gS0[k] + (len + w) / PX;
-      const amp = Math.min(0.6, 0.35 * (w / (2.2 * PX)));
-      inst(gx0[k], gy0[k], gx1[k], gy1[k], w, w, s0, s1, KIND.trail, amp, age, gSeed[k]);
+      const amp = trailAmp * Math.min(0.6, 0.35 * (w / (2.2 * PX)));
+      // A cut trail ages faster to the shader near its cut, so it has broken up fully by then instead of vanishing.
+      const shown = trailCut < 1 ? Math.max(age, (age / trailCut - 0.6) / 0.4) : age;
+      inst(gx0[k], gy0[k], gx1[k], gy1[k], w, w, s0, s1, KIND.trail, amp, shown, gSeed[k]);
     }
     for (let j = 0; j < nb && p < maxPrims; j++) {
       const left = bLife[j] - (t - bBorn[j]);
