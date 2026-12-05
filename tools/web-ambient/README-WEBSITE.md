@@ -163,3 +163,16 @@ From web-ambient branch `claude/wr1913-study-sleep` (PR https://github.com/Green
 - The sleep timer is Off on every visit (owner, Dec 3; the choice is not stored); 30, 45 and 60 min are one tap away. With Off
   no timer ends the sound and the sleep screen never comes by itself.
 - Not fixed here: the owner's report (Dec 3) that the piano stops on a locked Android phone. Cause not reproduced.
+
+# Candlelit Study look and timer words, 2026-12-05 (WR-1860 to WR-1867, WR-1936)
+
+From web-ambient PRs https://github.com/GreenfieldStudio/web-ambient/pull/13, /pull/14 and /pull/15 (not merged there yet), no new
+package.
+
+- By three-way merge (web-ambient 9d1ee5d to ada8074): `candlelit-study/candle.js`, `scene.js` and `rain-window/drops.js` (the study
+  imports it; the Rain Window page runs it too). Where both sides had reworded a comment, the web-ambient text was taken.
+- `candlelit-study/night.js`: only the two timer lines of /pull/15. The resume and fade re-lay changes of web-ambient#10 are not
+  in this step (website PR 41 carries that work).
+- Changed here only, to port back to web-ambient before the next take-in: one comment line in `candlelit-study/candle.js` (WR-1860).
+- Weight at load, `tools/audit.mjs` (Dec 5): study 296 KB desktop, 297 KB phone, of 300.
+- `still-wide.webp`, `still-tall.webp` and `share.jpg` still show the Dec 3 look.
