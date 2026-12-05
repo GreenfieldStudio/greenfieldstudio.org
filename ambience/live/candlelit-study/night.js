@@ -7,6 +7,7 @@ export const TIMES = [30, 45, 60, 0];
 export const DEFAULT_MIN = 0; // off
 export const FADE_S = 600;
 export const FLOOR_DB = -60;
+export const DRIFT_S = 2; // audio clock against wall clock: further apart than this, the fade is laid again
 export const SCREEN_S = 4, SCREEN_TIMER_S = 300, DIM_AT = 0.5;
 export const STOPPED = 'Sound stopped, tap to resume';
 export const ENDED = 'Sleep timer ended. Sound is off.';
@@ -15,9 +16,20 @@ export const TITLE = 'Candlelit Study';
 // The timer's gain with `left` seconds to go: 1 until the last FADE_S, then linear in dB.
 export function gainAt(left) { return left >= FADE_S ? 1 : 10 ** (FLOOR_DB * (1 - Math.max(0, left) / FADE_S) / 20); }
 
-// Lays the fade out on AudioParam `p` from context time t, `left` s to go; a differing level glides over at most 1 s.
-export function layFade(p, t, left) {
-  const from = p.value, g = Math.min(1, left / 2), mid = left - g;
+const glideS = (left) => Math.min(1, left / 2);
+
+// The level at context time t of a fade laid by layFade(p, t0, left, from). Computed, because AudioParam.value may not
+// follow the automation (reported for Firefox).
+export function laidAt({ from, t0, left }, t) {
+  const g = glideS(left), into = Math.max(0, t - t0);
+  if (into < g) return from + (gainAt(left - g) - from) * into / g;
+  return into < left + 0.05 ? gainAt(left - into) : 0;
+}
+
+// Lays the fade out on AudioParam `p` from context time t, `left` s to go; a level differing from `from` glides over at
+// most 1 s.
+export function layFade(p, t, left, from = p.value) {
+  const g = glideS(left), mid = left - g;
   p.cancelScheduledValues(t);
   p.setValueAtTime(from, t);
   p.linearRampToValueAtTime(gainAt(mid), t + g);
@@ -30,8 +42,10 @@ export function mountNight(sound, { doc = document, win = window, nav = navigato
   if (!sound || !sound.night) return null;
   const el = doc.getElementById('sound');
   let st = null, btn = null, say = null;
-  let min = DEFAULT_MIN, deadline = 0, ctx = null, out = null, end = null, stopped = false, shownForTimer = false;
+  let min = DEFAULT_MIN, deadline = 0, endAt = 0, seenAt = -1, ctx = null, out = null, end = null, stopped = false, shownForTimer = false;
+  let laid = null; // the fade now on out.gain, if one is: what laidAt() needs
   let cover = null, span = 0, dimmed = false, dimTimer = 0, darkTimer = 0, halted = false;
+  let back = null; // what had the keyboard focus when the dimmed screen took it
 
   const make = (tag, cls, text) => {
     const e = doc.createElement(tag);
@@ -89,7 +103,7 @@ export function mountNight(sound, { doc = document, win = window, nav = navigato
 
   function wire() {
     if (!st || !st.nodes || st.ctx === ctx) return;
-    ctx = st.ctx; deadline = 0; end = null;
+    ctx = st.ctx; deadline = 0; end = null; laid = null;
     out = ctx.createGain();
     st.nodes.limiter.disconnect();
     st.nodes.limiter.connect(out);
@@ -109,7 +123,10 @@ export function mountNight(sound, { doc = document, win = window, nav = navigato
     if (!deadline || !ctx) return;
     const s = left();
     if (s <= 0.1) { finish(); return; }
-    layFade(out.gain, ctx.currentTime, s);
+    const t = ctx.currentTime, from = laid ? laidAt(laid, t) : out.gain.value;
+    layFade(out.gain, t, s, from);
+    laid = { from, t0: t, left: s };
+    endAt = t + s;
     dropEnd();
     const src = ctx.createConstantSource();
     src.offset.value = 0;
@@ -128,6 +145,7 @@ export function mountNight(sound, { doc = document, win = window, nav = navigato
     out.gain.cancelScheduledValues(t);
     out.gain.setValueAtTime(from, t);
     if (to !== undefined) out.gain.linearRampToValueAtTime(to, t + 1);
+    laid = null;
   }
 
   // No timer and the sound on: full level, whatever an earlier fade or end left on the gain.
@@ -140,7 +158,7 @@ export function mountNight(sound, { doc = document, win = window, nav = navigato
   }
 
   function finish() {
-    deadline = 0; dropEnd();
+    deadline = 0; dropEnd(); laid = null;
     for (const p of [out.gain, st.nodes.vol.gain]) { p.cancelScheduledValues(ctx.currentTime); p.setValueAtTime(0, ctx.currentTime); }
     st.on = false; st.muted = true; stopped = false;
     btn.textContent = 'Sound on'; btn.setAttribute('aria-pressed', 'false'); say(ENDED);
@@ -160,6 +178,12 @@ export function mountNight(sound, { doc = document, win = window, nav = navigato
   function tick() {
     if (deadline) {
       if (left() <= 0) { finish(); return; }
+      // The fade is laid on the audio clock, the deadline is wall time. A laptop sleep or a page freeze stops the first
+      // and not the second, with no event: lay the fade again, or the end would cut in from a loud level.
+      // Only once the audio clock moves again: while it stands still there is nothing to hear and nothing to lay.
+      const t = ctx.currentTime;
+      if (ctx.state === 'running' && t !== seenAt && Math.abs(endAt - t - left()) > DRIFT_S) lay();
+      seenAt = t;
       if (left() <= FADE_S && !shownForTimer && st.on && !stopped && !pagePaused()) { shownForTimer = true; darken(SCREEN_TIMER_S); }
     }
     render();
@@ -196,6 +220,7 @@ export function mountNight(sound, { doc = document, win = window, nav = navigato
   // The page is dimmed now: the cover takes the tap, the scroll, the pointer and the focus.
   function take() {
     dimmed = true;
+    back = doc.activeElement;
     Object.assign(cover.style, { pointerEvents: 'auto', touchAction: 'none', cursor: 'none' });
     cover.focus();
   }
@@ -215,6 +240,8 @@ export function mountNight(sound, { doc = document, win = window, nav = navigato
     if (!cover) return;
     win.clearTimeout(dimTimer); win.clearTimeout(darkTimer);
     cover.remove(); cover = null;
+    if (back && back.isConnected !== false) back.focus?.({ preventScroll: true });
+    back = null;
     if (halted && !pagePaused()) win.WA.start();
     halted = false;
   }
