@@ -19,11 +19,9 @@
   },
 
   "present": {
-    "_note": "R4016 — corrected against the tree. 18 OGG files ship and all 18 are loaded by _loadSamples(); the two sets are identical, so there are no shipped-but-unloaded files and no loaded-but-missing ones. The old count read '18 samples live' while naming eagle/wallcrack/spike/coinEarn that no longer ship, and listed door/holeSink/sand/ice/lava under proceduralOnly while they were shipping AND loading, with coinEarn in both blocks at once.",
-    "shots": ["hit.ogg", "putt.ogg", "driver.ogg", "wall.ogg"],
-    "scoring": ["hole.ogg", "holeinone.ogg", "holeSink.ogg", "splash.ogg", "birdie.ogg", "bogey.ogg"],
-    "obstacles": ["bumper.ogg", "boost.ogg", "portal.ogg", "break.ogg", "door.ogg"],
-    "terrain": ["sand.ogg", "ice.ogg", "lava.ogg"]
+    "_note": "Oct 17 licence cleanup — only the two OGGs with a settled licence still ship (door.ogg CC BY 3.0 upstream, credited; holeinone.ogg CC0). Both are loaded by _loadSamples(). The 16 others are listed under removed.",
+    "scoring": ["holeinone.ogg"],
+    "obstacles": ["door.ogg"]
   },
 
   "removed": {
@@ -32,7 +30,8 @@
     "coinEarn.ogg": "ARTIST='Mattias Michael Lahoud', TITLE='8BIT COIN 02' — numbered pack-item naming; 0 freesound results. Falls to genCoinEarnFallback(). Already absent from the tree before R4016 while still in the load list, so it 404'd on every load.",
     "wallcrack.ogg": "ARTIST='Richard Torres', GENRE='Sound Clip' — a stock-library convention; 0 freesound results. Falls to genWallcrackFallback(). Same 404-per-load state as coinEarn.",
     "spike.ogg": "Orphaned — shipped in every build but absent from the load map and referenced nowhere in src/, so removing it changed nothing at runtime. Carried an ARTIST tag for qubodup, who releases under CC BY rather than CC0.",
-    "spring.ogg": "Orphaned — same as spike.ogg; no authorship metadata."
+    "spring.ogg": "Orphaned — same as spike.ogg; no authorship metadata.",
+    "_oct17": "Oct 17 licence cleanup (CEO work order of Oct 10, audit KNOWLEDGE/ASSET-LICENCE-AUDIT-OCT10.md): 16 OGGs with unknown or unconfirmed licences deleted: hit, putt, driver, wall, hole, splash, sand, ice, lava, bumper, boost, portal, break, birdie, bogey, holeSink. 14 had no recorded source; boost (qubodup) and break (unfa) had an author but no confirmed licence. Each key falls to its generator in BufferFactory.js (genHit, genPuttFallback, genDriver, genWall, genHoleFallback, genSplashFallback, genSand, genIce, genLava, genBumperFallback, genBoostFallback, genPortalFallback, genBreakFallback, genBirdieFallback, genBogeyFallback, genHoleSink). Do NOT restore these files; a replacement must be newly sourced with its licence recorded in AUDIO_CREDITS.md and tasks/audio-licensing-audit.md."
   },
 
   "proceduralOnly": {

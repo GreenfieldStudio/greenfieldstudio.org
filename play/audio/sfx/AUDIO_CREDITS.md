@@ -1,6 +1,6 @@
 # Audio Credits
 
-Last reviewed: 2026-08-04 (R4016)
+Last reviewed: 2026-10-17 (licence cleanup)
 
 Attribution for third-party audio used in this game, as referenced by
 `manifest.json` → `license.attributionFile`.
@@ -20,17 +20,9 @@ game.
 **CC0 1.0**. Credited voluntarily; CC0 requires no attribution. Modified (trimmed, re-encoded to
 OGG Vorbis).
 
-**`boost.ogg`** — by **Iwan "qubodup" Gabovitch**
-([freesound.org/people/qubodup](https://freesound.org/people/qubodup/)). Credited per the
-author's stated attribution preference. Modified (trimmed, re-encoded to OGG Vorbis).
-
-**`break.ogg`** — by **Tobiasz "unfa" Karoń**
-([freesound.org/people/unfa](https://freesound.org/people/unfa/)). Modified (trimmed, re-encoded
-to OGG Vorbis).
-
-Remaining sound effects in this directory carry no authorship metadata and are pending source
-confirmation. Many sounds in the game are generated procedurally at runtime and involve no
-third-party material.
+All other sound effects in the game are generated procedurally at runtime and involve no
+third-party material. (Sixteen sample files with unconfirmed licences were removed on 2026-10-17;
+the game uses its own generated sounds for those.)
 
 ## Music
 

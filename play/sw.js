@@ -1,4 +1,4 @@
-const CACHE_NAME = 'minigolf-v7';// R2734 — bumped v5->v6 so stale/error-poisoned cache entries purge on activate. R3811b — v6->v7: the hashed-asset matcher was fixed (it had never matched a real Vite hash), so existing caches hold none of the asset entries the corrected arm now expects; bump forces a clean rebuild rather than a half-populated cache.
+const CACHE_NAME = 'minigolf-v8';// WR-1894 (queue 585 F1) — v7->v8: purge every shell cached before saves carried an erase stamp; such a shell, opened offline, writes saves the current build cannot place in time. R2734 — bumped v5->v6 so stale/error-poisoned cache entries purge on activate. R3811b — v6->v7: the hashed-asset matcher was fixed (it had never matched a real Vite hash), so existing caches hold none of the asset entries the corrected arm now expects; bump forces a clean rebuild rather than a half-populated cache.
 
 // Install: precache shell
 self.addEventListener('install', (event) => {
@@ -61,6 +61,8 @@ self.addEventListener('fetch', (event) => {
           // "Cache.put() encountered a network error" (NetworkError) — guard both.
           if (res && res.ok) {
             const clone = res.clone();
+            // WR-1894 — the './index.html' fallback below stays the INSTALL's copy: a page load
+            // must not move it to a build whose lazy chunks this device never downloaded.
             caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone)).catch(() => {});
           }
           return res;
