@@ -47,17 +47,17 @@ export function planKeep({ newNames, borrowedText, liveText, liveNames }) {
   const known = liveText === null ? { current: [...live], carried: [] } : parse(liveText);
   const unreadable = known === null;
   let carried = [];
-  let remove = [];
   if (!unreadable) {
     const previous = new Set(known.current);
     const sameBuild = own.size === previous.size && [...own].every((n) => previous.has(n));
     carried = [...new Set(sameBuild ? known.carried : previous)]
       .filter((n) => !own.has(n) && (live.has(n) || assembled.has(n)));
-    remove = borrowed.filter((n) => assembled.has(n) && !carried.includes(n));
   }
   return {
     restore: carried.filter((n) => !assembled.has(n)),
-    remove,
+    // What a --base copy had carried and is not kept now goes, also when the live list is unreadable:
+    // a file left in neither list would count as part of the build on the next redeploy.
+    remove: borrowed.filter((n) => assembled.has(n) && !carried.includes(n)),
     manifest: !ownUnknown && (own.size || carried.length) ? { current: [...own].sort(), carried: carried.sort() } : null,
     unreadable,
   };

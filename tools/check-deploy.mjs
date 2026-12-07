@@ -517,6 +517,20 @@ test('assets: a --base redeploy over an unreadable manifest does not record two 
   assert.deepEqual(manifest(remote), { current: [C], carried: [] });
 });
 
+test('assets: a rollback with --base over an unreadable live manifest leaves no file that neither list names', () => {
+  const remote = bare('corruptrollback', NO_FORCE_HOOK);
+  publish(remote, [A]);
+  publish(remote, [B]);
+  const older = liveCopy(remote, 'corruptrollback-older'); // B, carrying A
+  publish(remote, [C]);
+  tamper(remote, 'corruptrollback-hand', (dir) => writeFileSync(join(dir, MANIFEST), '{nope'));
+  const r = redeployFrom(remote, older);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /no previous asset files are kept this time/);
+  assert.deepEqual(assets(remote), [B]);
+  assert.deepEqual(manifest(remote), { current: [B], carried: [] });
+});
+
 let failed = 0;
 for (const [name, fn] of tests) {
   try { await fn(); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name}\n${e.stack || e}`); }
