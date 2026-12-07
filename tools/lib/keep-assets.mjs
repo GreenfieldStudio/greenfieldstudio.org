@@ -31,12 +31,17 @@ function parse(text) {
  * @param {string|null} liveText       manifest on the live site, null if it has none
  * @param {string[]} liveNames         files in the live play/assets/
  * @returns {{restore: string[], remove: string[], manifest: {current: string[], carried: string[]}|null, unreadable: boolean}}
- *   restore: take these from the live site; remove: drop these from the assembled site.
+ *   restore: take these from the live site; remove: drop these from the assembled site;
+ *   manifest: null means do not write one.
  */
 export function planKeep({ newNames, borrowedText, liveText, liveNames }) {
   const assembled = new Set(hashed(newNames));
   const live = new Set(hashed(liveNames));
-  const borrowed = (borrowedText === null ? null : parse(borrowedText))?.carried ?? [];
+  const came = borrowedText === null ? null : parse(borrowedText);
+  // An unreadable manifest came in with play/: which files are the build's own cannot be told, so none
+  // are recorded and that file stays as it is. The next fresh game build then carries nothing.
+  const ownUnknown = borrowedText !== null && came === null;
+  const borrowed = came?.carried ?? [];
   const own = new Set([...assembled].filter((n) => !borrowed.includes(n))); // the new build itself
 
   const known = liveText === null ? { current: [...live], carried: [] } : parse(liveText);
@@ -53,7 +58,7 @@ export function planKeep({ newNames, borrowedText, liveText, liveNames }) {
   return {
     restore: carried.filter((n) => !assembled.has(n)),
     remove,
-    manifest: own.size || carried.length ? { current: [...own].sort(), carried: carried.sort() } : null,
+    manifest: !ownUnknown && (own.size || carried.length) ? { current: [...own].sort(), carried: carried.sort() } : null,
     unreadable,
   };
 }

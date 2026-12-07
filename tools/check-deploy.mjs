@@ -502,6 +502,21 @@ test('assets: an unreadable live manifest warns, carries nothing and still publi
   }
 });
 
+test('assets: a --base redeploy over an unreadable manifest does not record two builds as one', () => {
+  const remote = bare('corruptbase', NO_FORCE_HOOK);
+  publish(remote, [A]);
+  publish(remote, [B]);
+  tamper(remote, 'corruptbase-hand', (dir) => writeFileSync(join(dir, MANIFEST), '{nope'));
+  const before = tip(remote);
+  const r = redeployFrom(remote, liveCopy(remote, 'corruptbase-live'));
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /nothing to publish/);
+  assert.equal(tip(remote), before);
+  publish(remote, [C]);
+  assert.deepEqual(assets(remote), [C]);
+  assert.deepEqual(manifest(remote), { current: [C], carried: [] });
+});
+
 let failed = 0;
 for (const [name, fn] of tests) {
   try { await fn(); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name}\n${e.stack || e}`); }
