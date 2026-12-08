@@ -1,4 +1,4 @@
 Minigolf Pro — web build (default target)
-commit  ce6b2c56552204edbc62e5b6a77409ccaa5468fb
-built   2026-12-07T14:10:21.040Z
-synced  2026-12-07T14:10:55.769Z
+commit  0765325469ff89d941c514193d0dbd1f06e996e9
+built   2026-12-08T02:26:59.517Z
+synced  2026-12-08T02:27:07.263Z

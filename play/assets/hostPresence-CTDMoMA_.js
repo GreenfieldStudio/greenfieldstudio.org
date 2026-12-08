@@ -1,0 +1,1 @@
+let n=0,t=null;const a=()=>Date.now()-performance.now(),e=e=>{n=e,t=null===e?null:a()},s=()=>null!==t&&Math.abs(a()-t)<5e3,l=()=>Date.now()+(s()?n:0);function o(t,a=Date.now()){const e="waiting"===t?.status&&t.hostSeenAt?.toMillis?.();return!!e&&s()&&a+n-e>12e4}export{e as a,s as b,o as i,l as s};
