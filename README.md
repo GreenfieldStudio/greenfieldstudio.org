@@ -139,8 +139,11 @@ All three are part of `npm test` and `npm run audit`.
 `main` holds the source. The game build and the press downloads are generated and git-ignored.
 `tools/deploy.mjs` assembles everything into `.deploy/`, fetches the current **`gh-pages`** tip, and
 publishes the site as one normal commit on top of it (a plain fast-forward push; never `--force`,
-history is never rewritten). The commit's tree is exactly the assembled site, so `CNAME` and
-`.nojekyll` stay, and files that left the site leave the branch. When the site is identical to what
+history is never rewritten). The commit's tree is the assembled site, so `CNAME` and `.nojekyll`
+stay, and files that left the site leave the branch. One exception: a new game build keeps the
+previous build's hashed files in `play/assets/` (one build back, listed in
+`play/assets-manifest.json`), so a page loaded just before the publish can still fetch them. Those
+files are not leftovers; do not delete them by hand. When the site is identical to what
 `gh-pages` holds, nothing is committed or pushed. A rejected push, a moved branch or an unreachable
 remote ends the script with exit 1 and the git message (the token in `DEPLOY_REMOTE` is hidden).
 `--push` also refuses (exit 1, nothing pushed, no override) unless the checked-out commit contains the
