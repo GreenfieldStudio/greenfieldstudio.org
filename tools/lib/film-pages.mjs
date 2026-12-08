@@ -135,9 +135,11 @@ export function softenTitle(title) {
  * ("linked below", "credits are at the end of this description") is dropped whole. A film whose description has a
  * "Credits" heading gets a link to that description instead.
  */
-const POINTS_ELSEWHERE = /\blink(?:s|ed)?\b[^.!?]{0,30}\bbelow\b|\bbelow\b[^.!?]{0,30}\blink(?:s|ed)?\b|\b(?:this|the)\s+(?:video\s+)?description\b/i;
-export const noPointers = (t) => (POINTS_ELSEWHERE.test(t) ? t.split(/(?<=[.!?])\s+/).filter((x) => !POINTS_ELSEWHERE.test(x)).join(' ') : t);
-const hasCredits = (f) => /^\s*credits\s*:?\s*$/im.test(f.description || '');
+const POINTS_ELSEWHERE = /\b(?:link(?:s|ed)?|listed|credits)\b[^.!?]{0,30}\bbelow\b|\bbelow\b[^.!?]{0,30}\blink(?:s|ed)?\b|\b(?:this|the)\s+(?:video\s+)?description\b/i;
+// a sentence may end inside a bracket or a quote: "(links below.) The fire crackles." is two sentences
+export const noPointers = (t) => (POINTS_ELSEWHERE.test(t) ? t.split(/(?<=[.!?][)\]"'”’]*)\s+/).filter((x) => !POINTS_ELSEWHERE.test(x)).join(' ') : t);
+// "Credits", "Model credits:", "Credits (CC BY 4.0):" on a line of its own
+const hasCredits = (f) => /^[ \t]*(?:\p{L}+[ \t]+)?credits(?:[ \t]*\([^)\n]*\))?[ \t]*:?[ \t\r]*$/imu.test(f.description || '');
 
 /** The first line of the description (the hub's structured data), with the same rules. */
 export const firstLine = (f, soften) => {

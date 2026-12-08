@@ -110,6 +110,14 @@ test('a first paragraph that is only a pointer falls back to the film name, on t
   assert.equal(firstLine(f, true), 'Winter Castle 3 Hours');
 });
 
+test('other pointer wordings go, a sentence after a closing bracket stays, and a worded Credits heading counts', () => {
+  const f = { ...pointing, description: 'Snow on a castle.\n\nFull credits are below. The other films are listed below. The valley below is white.\n\nSnow falls (links below.) The fire crackles.\n\nModel credits (CC BY 4.0):\n- "A" by B - https://example.com/a' };
+  const html = renderFilmPage(f, []);
+  assert.ok(html.includes('<p>The valley below is white.</p>'), 'credits/listed pointers are still on the page');
+  assert.ok(html.includes('<p>The fire crackles.</p>'), 'the sentence after the bracket was lost');
+  assert.ok(html.includes('Credits for this film are in'), 'a worded Credits heading got no link');
+});
+
 let failed = 0;
 for (const [name, fn] of tests) {
   try { await fn(); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name}\n${e.stack || e}`); }
