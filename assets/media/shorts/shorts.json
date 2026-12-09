@@ -1,6 +1,11 @@
 {
   "shorts": [
     {
+      "id": "CXReLYLv4mY",
+      "title": "round the rim... and into the sand",
+      "published": "2026-12-09"
+    },
+    {
       "id": "tyZ8C5QNLY0",
       "title": "race to the cup: which bot is faster?",
       "published": "2026-12-08"
@@ -24,11 +29,6 @@
       "id": "hSOYgpvRdQA",
       "title": "sand, ice, cup. both bots do it in two.",
       "published": "2026-12-04"
-    },
-    {
-      "id": "-XTPkbdUY40",
-      "title": "easy, medium, hard: who aces the windmill?",
-      "published": "2026-12-03"
     }
   ]
 }
