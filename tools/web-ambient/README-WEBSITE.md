@@ -176,3 +176,10 @@ package.
 - Changed here only, to port back to web-ambient before the next take-in: one comment line in `candlelit-study/candle.js` (WR-1860).
 - Weight at load, `tools/audit.mjs` (Dec 5): study 296 KB desktop, 297 KB phone, of 300.
 - `still-wide.webp`, `still-tall.webp` and `share.jpg` still show the Dec 3 look.
+
+# Candlelit Study pictures, 2026-12-10 (WR-2283)
+
+- `still-wide.webp`, `still-tall.webp` and `share.jpg` are new captures of this branch's page (GPU Chrome, stage over the whole
+  viewport at 1600x630, 360x485 dpr 2 and 1920x1008, `?holdscale=1&t0=600`), scaled to 800x315, 360x485 and 1200x630.
+- Weight at `load`, counted as `tools/audit.mjs` counts, five runs each with `main` merged in: desktop 298.0 to 299.2 KB,
+  phone 299.2 KB (`links.json` counted in the higher numbers), of 300. The two stills are smaller than before to stay under.
