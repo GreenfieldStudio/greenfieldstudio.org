@@ -92,7 +92,7 @@ test('the piano slider keeps the visitor\'s level over a visit to the rain mode'
 // The lines of scene.js from the early choice to the audio session, run with a page around them.
 function earlyMode({ search = '', stored = null, blocked = false, loads = true, unsupported = false }) {
   const src = read('candlelit-study/scene.js');
-  const from = src.indexOf('let early = false'), to = src.indexOf('try { navigator.audioSession');
+  const from = src.indexOf('const XMAS_LINK'), to = src.indexOf('try { navigator.audioSession');
   assert.ok(from > 0 && to > from, 'scene.js sets no mix before modes.js');
   const heard = {}, saved = [], html = [];
   const sound = unsupported ? {} : { setMix: (m) => Object.assign(heard, m) };
@@ -107,7 +107,7 @@ function earlyMode({ search = '', stored = null, blocked = false, loads = true, 
     sound,
     mixer,
     afterLoad: (f) => { later = f; },
-    load: () => (loads ? Promise.resolve({ mountPianoMode: () => {} }) : Promise.reject(new Error('404'))),
+    load: () => (loads ? Promise.resolve({ mountPianoMode: () => {}, mountScenes: () => {}, christmasOn: () => false }) : Promise.reject(new Error('404'))),
     document: { getElementById: () => ({ insertAdjacentHTML: (_, h) => html.push(h) }) },
   });
   const sliders = () => mixer.inputs.map((s) => s.value);
@@ -117,11 +117,12 @@ const PIANO = { rain: 0, wind: 0, room: 0, piano: 1 };
 const RAIN = { rain: 0.6, wind: 0.2 };
 
 test('Sound on before modes.js has loaded starts in the mode modes.js would pick', () => {
-  for (const search of ['', '?sound=piano', '?sound=rain', '?sound=junk', '?x=1']) {
-    for (const stored of [null, 'rain', 'piano', 'junk']) {
+  // WR-2282: carols is a piano mode with the carols on; a Christmas link with no other choice starts in the carols.
+  for (const search of ['', '?sound=piano', '?sound=rain', '?sound=junk', '?x=1', '?sound=carols', '?christmas=1', '?christmas=1&sound=rain']) {
+    for (const stored of [null, 'rain', 'piano', 'junk', 'carols']) {
       const { heard } = earlyMode({ search, stored });
-      const piano = pickMode(search, { getItem: () => stored }) === 'piano';
-      assert.deepEqual(heard, piano ? PIANO : RAIN, `${search} ${stored}`);
+      const mode = pickMode(search, { getItem: () => stored }, /christmas=1/.test(search) ? 'carols' : 'rain');
+      assert.deepEqual(heard, mode === 'piano' ? PIANO : mode === 'carols' ? { ...PIANO, carols: 1 } : RAIN, `${search} ${stored}`);
     }
   }
   assert.deepEqual(earlyMode({ search: '?sound=piano', blocked: true }).heard, PIANO, 'the link works with storage blocked');

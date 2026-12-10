@@ -23,12 +23,20 @@ const sound = mountSound({ el: document.getElementById('sound'), worklet: 'sound
 mountControls({ stage: document.getElementById('stage'), sound });
 const mixer = mountMixer({ el: document.getElementById('sound'), sound, key: 'wa-mix-candlelit-study',
   layers: [{ id: 'rain', label: 'Rain' }, { id: 'wind', label: 'Wind', def: 0.5 }] });
-// The piano choice holds before modes.js has loaded; nothing it moves is stored.
-let early = false;
-try { const q = new URLSearchParams(location.search).get('sound'); early = q === 'piano' || q !== 'rain' && localStorage.getItem('wa-mode-candlelit-study') === 'piano'; } catch {}
-const preset = (on, m) => { mixer.keep(!on); for (const k of ['rain', 'wind']) mixer.set(k, m[k], { save: false }); sound.setMix?.({ room: +!on, piano: +on }); };
+// WR-2282: sky.snow (Christmas scene, modes.js): no rain or lightning outside. The piano or carols choice holds before
+// modes.js has loaded; nothing it moves is stored.
+const XMAS_LINK = /[?&]christmas=1(&|$)/.test(location.search), sky = { snow: XMAS_LINK }, P = /^(piano|carols|rain)$/;
+let early = '', s;
+try { s = localStorage.getItem('wa-mode-candlelit-study'); } catch {}
+try { const q = new URLSearchParams(location.search).get('sound'); early = P.test(q) ? q : P.test(s) ? s : XMAS_LINK ? 'carols' : ''; } catch {}
+if (early === 'rain') early = '';
+const preset = (on, m) => { mixer.keep(!on); for (const k of ['rain', 'wind']) mixer.set(k, m[k], { save: false }); sound.setMix?.({ room: +!on, piano: +on, ...early === 'carols' && { carols: +on } }); };
 if (early) preset(true, { rain: 0, wind: 0 });
-afterLoad(() => import('./modes.js').then((m) => m.mountPianoMode({ el: document.getElementById('sound'), sound, mixer })).catch(() => {
+afterLoad(() => import('./modes.js').then((m) => {
+  const el = document.getElementById('sound');
+  m.mountScenes({ el, sky, modes: m.mountPianoMode({ el, sound, mixer, fallback: XMAS_LINK ? 'carols' : 'rain' }) });
+}).catch(() => {
+  sky.snow = false;
   if (!sound.setMix) return;
   if (early) preset(false, mixer.own());
   document.getElementById('sound').insertAdjacentHTML('beforeend', '<p class="wa-sound-status">Sound mode buttons did not load; reload the page.</p>');
@@ -77,6 +85,7 @@ const BG_FS = HIGHP + `varying vec2 vUv;
 uniform float uAspect;
 uniform vec3 uSkyF;            // WR-1876: each wave's phase as a fraction of its cycle (exterior.js)
 uniform vec4 uSwayF, uFallF, uFallK;
+uniform float uDry;            // WR-2282: 1 while it snows (no rain streaks outside)
 uniform vec4 uBokI;            // WR-1880: the lights' brightness factors (exterior.js bokehLevels)
 uniform vec3 uBolt;            // WR-1880: lightning glow 0-1 and its place (exterior.js boltAt)
 const float TAU = 6.2831853;
@@ -167,7 +176,7 @@ ${BOKEH_GLSL}
     float fk = cc < 0.5 ? uFallK.x : cc < 1.5 ? uFallK.y : cc < 2.5 ? uFallK.z : uFallK.w;
     float yy = fract(p.y * 3.0 + fcyc * floor(speed * 3.0 * fk + 0.5) + rnd);
     float streak = smoothstep(0.0, 0.02, yy) * (1.0 - smoothstep(0.03, 0.09 + 0.04 * float(k), yy)) * (1.0 - smoothstep(0.1, 0.35, abs(fract(px * dens) - 0.5)));
-    col += (k == 0 ? vec3(0.036, 0.040, 0.046) : vec3(0.050, 0.054, 0.062)) * streak * step(k == 0 ? 0.55 : 0.72, rnd);
+    col += (k == 0 ? vec3(0.036, 0.040, 0.046) : vec3(0.050, 0.054, 0.062)) * streak * step(k == 0 ? 0.55 : 0.72, rnd) * (1.0 - uDry);
   }
   gl_FragColor = vec4(col, 1.0);
 }`;
@@ -950,9 +959,7 @@ void main() {
   float cx = 0.5 * (uWin.x + uWin.z);
   // Cool spill from the window on the wall around it.
   col += vec3(0.020, 0.028, 0.045) * exp(-max(sd, 0.0) / 0.06) * step(0.0, sd);
-  // WR-1867: the wall's own edge round the opening is a thin lit arris where the plaster turns into the reveal (the old flat
-  // dark ring of constant width on all sides is gone: the reveal itself is drawn inside the opening, revealCol, and is only
-  // visible where the camera can see it). Curved edges get one pixel of coverage (uPx, QD 2026-10-23 fix 5).
+  // WR-1867: the wall's edge round the opening is a thin lit arris into the reveal (revealCol); one pixel of coverage (uPx).
   if (sd > -uPx && sd < 2.2 * uPx) col *= 1.0 + 0.32 * ssd(2.2 * uPx, 0.0, sd) * smoothstep(-uPx, 0.0, sd);
   // The stone sill projects in front of the wall (WR-1867): seen from above, its top face runs from the opening's lower edge
   // towards the camera, then its front face, then the shade it throws on the wall. A screen row below the opening lies
@@ -1186,10 +1193,8 @@ void main() {
     float re = length(rs);
     float stain = exp(-pow((re - 1.0) / 0.09, 2.0)) * smoothstep(0.30, 0.75, noise(rs * 3.0 + 7.0)) + 0.06 * (1.0 - smoothstep(0.8, 1.0, re));
     walnut *= 1.0 - 0.22 * stain;
-    // Room fill: the lit plaster wall bounces candle light back onto the whole desk (soft, slow falloff) over the blue night floor;
-    // without it the desk away from the pool reads black (W32). QD7 fix 3: the bounce comes off the wall nearest the flame, so it falls
-    // off faster than 0.6 + 0.4 * exp(-rho / 0.6) did.
-    float bounce = 0.17 * (0.34 + 0.75 * exp(-rho / 0.32));   // WR-1878: the far end of the desk falls with the room (was 0.20 * (0.44 + ...))
+    // Room fill: the lit wall bounces candle light onto the whole desk, falling off from the wall nearest the flame (W32, WR-1878).
+    float bounce = 0.17 * (0.34 + 0.75 * exp(-rho / 0.32));
     // WR-1861: the cup and the book stack also block the bounce off the lit wall by the flame: shadows from the foot, away
     // from the candle, slanting towards the viewer (the stack's steeper, so it falls on open desk in front of it).
     float shd = 1.0;
@@ -1203,12 +1208,9 @@ void main() {
       o = normalize(vec2(cq.x - F.x, -0.45 * abs(cq.x - F.x))) * f;
       shd = min(shd, 1.0 - (1.0 - smoothstep(-0.006, 0.012 + 0.035 * f, length(q - o * SHD_CUP - cq) - uCup.z * (1.0 - 0.2 * f))) * (1.0 - 0.45 * f));
     }
-    // Warm pool (QD 2026-10-25 fix 3, QD8 fix 2): the rim of a burning pillar is a thin glowing wall of wax, so rays through it still
-    // reach the desk; rays through the whole body (near the foot) do not: a ring of warm light, darkest at the foot (tools/pool.py).
+    // Warm pool: rays through the pillar's thin glowing rim still reach the desk, rays through its body do not (tools/pool.py).
     float rimT = shade + 0.9 * (1.0 - shade) * smoothstep(0.20 * uShadowR, 0.70 * uShadowR, rho);
-    // A higher blue floor, a little more towards the viewer (the open room behind the camera): the desk front read
-    // black, 83 % of the bottom rows under grey 20 (QD 2026-10-26 fix 2). Direct light 0.12 -> 0.14 (QD5 fix 3: the per-board
-    // tint of the new desk wood dropped the pool to 1.23x outside).
+    // A blue floor rising towards the viewer (the open room behind the camera), so the desk front never reads black.
     vec3 L = AMB * (2.6 + 1.6 * ssd(0.14, 0.0, p.y)) * uRoom * (0.76 + 0.24 * litM) + FIRE * uFl.z * (0.14 * lambert / d2 * rimT * lit + glow + bounce * shd) + sideFill(p) * (1.0 - SHD_FILL + SHD_FILL * shd);
     // WR-1865: a shadow reads only on lit wood. The dim corner round the stack and cup gets more of the room's warm bounce
     // (a wide soft patch in front of them), and the cast and contact shades take all of it.
@@ -1224,16 +1226,14 @@ void main() {
       float dkS = max(uDesk - p.y, 0.0);
       col += (spillLit(walnut, uSpill * SPILL_DESK * across * exp(-dkS / 0.075)) + SPILL_COL * (uSpill * SPILL_SHEEN * across * exp(-dkS / 0.05))) * ao;   // + the pane mirrored in the varnish
     }
-    // Cool rim light (QD 2026-11-06 fix 9): moon/sky light through the window grazes the desk's back edge below the
-    // opening, a thin cool-blue line on the varnish that fades into the room within ~0.05 of screen height, and
-    // spreads a little to either side of the opening. Skylight is rain-dimmed, so it stays faint.
+    // Cool rim light: sky light through the window grazes the desk's back edge below the opening, a faint blue line.
     {
       float wcx = 0.5 * (uWin.x + uWin.z), wr = 0.5 * (uWin.z - uWin.x);
       float across = ssd(wr + 0.10, wr * 0.35, abs(p.x - wcx));
       float back = exp(-max(uDesk - p.y, 0.0) / 0.035);
       float rimM = across * back * (0.8 + 0.4 * pores) * ao;
-      col *= vec3(1.0 - 0.30 * across * back, 1.0 - 0.18 * across * back, 1.0);   // the warm bounce is shaded from this edge (QD 2026-11-08 fix 5: softer, was 0.55/0.35)
-      col += vec3(0.014, 0.036, 0.085) * rimM;   // was 0.030, 0.085, 0.230: stripe B-R 14-19 at x700-1140, y1584-1600
+      col *= vec3(1.0 - 0.30 * across * back, 1.0 - 0.18 * across * back, 1.0);   // the warm bounce is shaded from this edge
+      col += vec3(0.014, 0.036, 0.085) * rimM;
     }
     // Glossy varnish: the glowing pillar and the flame mirror in the desk as a soft streak towards the viewer, starting a
     // little below the dish (the bright band sits high on the pillar); the growth lines hold the sheen, the pores break it.
@@ -1666,9 +1666,7 @@ void main() {
     c += vec3(1.0, 0.60, 0.30) * uFl.z * 0.10 * exp(-(rim - p.y) / 0.07) * (0.5 + 0.5 * side);
     // Rim glow (QD 2026-10-26 fix 4): the top few millimetres of the wall are thin wax around the pool, lit through.
     c += vec3(1.0, 0.62, 0.30) * uFl.z * 0.30 * exp(-(rim - p.y) / 0.005) * (0.4 + 0.6 * side);
-    // One old drip down the left face (QD 2026-10-25 fix 2): a raised run of wax from the rim, narrowing as it wandered
-    // down, ending in a round bead. Shaded as a small cylinder lit from the flame (above and to the right): a bright crest
-    // and a gloss line on the flame side, a shadow edge on the far side; thin wax near the rim glows through.
+    // One old drip down the left face: a narrowing run of wax ending in a bead, shaded as a small cylinder lit by the flame.
     float dt = clamp((rim - p.y) / uDrip.y, 0.0, 1.0);
     float dxc = uDrip.x + 0.0016 * sin(dt * 6.0 + 1.3) * dt;
     float dw = uDrip.z * (1.0 - 0.30 * dt);
@@ -1690,9 +1688,7 @@ void main() {
   }
   vec2 pe = vec2(cp.x / cr, (p.y - rim) / ry);
   if (uSprites < 0.5 && dot(pe, pe) < 1.0) {
-    // The top (QD 2026-10-26 fix 4): a glowing wall of solid wax around a recessed molten pool. The far inner wall faces
-    // the flame and the near lip is thin wax lit through; the pool is clear liquid over the darker wax below, its glossy
-    // surface mirrors the flame (moves with it). The pool's edge wanders a little, as a burnt rim does (static noise).
+    // The top: a glowing wall of wax round a recessed molten pool that mirrors the flame; its edge wanders a little (static noise).
     float lip = smoothstep(0.75, 1.0, length(pe));
     vec3 wall = mix(vec3(1.0, 0.66, 0.34), vec3(0.95, 0.74, 0.50), lip) * uFl.z * (0.80 + 0.20 * max(pe.y, 0.0));
     vec2 pq = vec2(cp.x / cr, (p.y - rim + 0.10 * ry) / ry);
@@ -2072,6 +2068,7 @@ run({
         const aspect = W / Hh, wa = winAspect(L);
         // WR-1880: the lights outside and the lightning (exterior.js, random access in t; steady and dark in reduced motion).
         const bl = bokehLevels(f.t, REDUCED), bolt = boltAt(f.t, REDUCED);
+        if (sky.snow) bolt.a = 0;
         boltNow = bolt.a;
         // (1) exterior
         bg.bind();
@@ -2080,6 +2077,7 @@ run({
           gl.uniform4f(pBg.loc('uBokI'), bl[0], bl[1], bl[2], bl[3]);
           gl.uniform3f(pBg.loc('uBolt'), bolt.a, bolt.fx, bolt.fy);
           gl.uniform1f(pBg.loc('uAspect'), wa);
+          gl.uniform1f(pBg.loc('uDry'), sky.snow ? 1 : 0);
           const ex = exteriorPhases(f.t);   // double time wrapped per wave (WR-1876: no exterior cycle within 10 h)
           gl.uniform3f(pBg.loc('uSkyF'), ex.sky[0], ex.sky[1], ex.sky[2]);
           gl.uniform4f(pBg.loc('uSwayF'), ex.sway[0], ex.sway[1], ex.sway[2], ex.sway[3]);
@@ -2091,7 +2089,7 @@ run({
         hRT.bind();
         gl.clearColor(0, 0, 0, 0);
         gl.clear(gl.COLOR_BUFFER_BIT);
-        const n = inst && !debugOff.has('nodrops') ? sim.fill(insts) : 0;
+        const n = inst && !sky.snow && !debugOff.has('nodrops') ? sim.fill(insts) : 0;
         if (n > 0) {
           gl.enable(gl.BLEND);
           if (MAX) gl.blendEquation(MAX); else gl.blendEquation(gl.FUNC_ADD);
