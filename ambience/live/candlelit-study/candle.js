@@ -1,12 +1,5 @@
-// Candlelit Study: the candle's clock and the room layout. Pure (no DOM, no GL), shared by scene.js (uniforms) and
-// tools/candle_test.mjs, so the picture and the tests read the same signals from the same seed and time.
-//
-// Still-air wobble plus rare draft events. Every value is a random-access function of the time t (a JS double): value
-// noise hashed with all 53 bits of the index, so nothing wraps or (long notes: web-ambient commit a94c24c)
-// repeats within any play time and ?t0= needs no replay.
-// WR-1868: the pillar melts slowly, burning down by MELT (burnedM below): about 3 mm the first hour,
-// 21 mm after nine, the rim and the flame lower together, a wax pool grows and drips run (dripsAt). Layout values stay the unburnt ones.
-// Units: metres for the flame, pane units (canvas height = 1, x in [0, aspect], y up) for the layout; SCALE converts.
+// Candle clock and room layout (pure), shared by scene.js and the tests. Every value is a random-access function of t (a JS
+// double), hashed with all 53 bits of the index: nothing wraps or repeats. Metres for the flame, pane units for the layout.
 
 // WR-1893: the page and atlas sizes live here (hand.js re-exports them) and hand.js itself is handed to setPoems, so the
 // font and the raster load after the page, not with it.
@@ -16,24 +9,20 @@ export const ATLAS = { COLS: 2, ROWS: 4 };        // the atlas the shader sample
 
 const TWO32 = 4294967296;
 
-// WR-1877: the scene must not look like a doll's house (the candle was 125 px wide beside a 92 px cup, 1.4x its
-// width): the candle stands behind the cup on the desk, so it must read smaller. The frame is 1.09 m tall at the candle now (0.6 m
-// before), so the 70 mm pillar, its dish and its flame come out 0.55x as large on screen (69 px wide at 1080p, 0.75x the cup). The
-// flame keeps its chosen ratio (WR-1552 item 3: its width about 0.31 of the pillar's diameter, 2.7 x as tall).
+// WR-1877: the frame is 1.09 m tall at the candle (pillar 69 px at 1080p, 0.75x the cup; flame width 0.31 of it).
 export const SCALE = 0.55 / 0.6;          // pane units per metre at the candle
 export const PX4K = 1 / 2160;             // one pixel of a 4K frame, in pane units
 // WR-1552 item 3 (a larger flame): 60 x 22 mm for this 70 mm pillar (was 35 x 10): the visible width is
 // about 0.31 of the candle's diameter and the height 2.7 times the width. Flicker physics and light coupling unchanged.
 export const FLAME = { H: 0.060, W: 0.024 };   // still-air flame height and width, metres
 export const CANDLE = { R: 0.035, H: 0.10 };   // pillar radius and height, metres
-// WR-1860 (a less stiff candle light): the still-air motion was a 10 Hz tremble plus a 0.25 Hz drift, so
-// the flame shook in place and its shape never changed. Now most of the same tip travel comes from smooth sway at 0.7-2.3 Hz
-// (SWAY), the length breathes (LEN_SWAY, WIDE) and the body bows sideways between base and tip (CURL), each a separate slow
-// value noise; the 10 Hz puff is only a small shiver on top. The tip's std stays inside the 1-4 px gate (tools/candle_test.mjs).
-export const STILL = { PUFF_HZ: 10, PUFF_M: 0.0005, DRIFT_HZ: 0.25, DRIFT_M: 0.0014, LEN_PUFF: 0.012, LEN_DRIFT: 0.012,   // WR-1552: scaled by 35/60 with the taller flame, so the tip's wobble in mm is as before
-  SWAY_HZ: 0.9, SWAY_M: 0.0012, SWAY2_HZ: 2.3, SWAY2_M: 0.0005, LEN_SWAY_HZ: 1.7, LEN_SWAY: 0.024,
-  CURL_HZ: 1.3, CURL_M: 0.0013, WIDE_HZ: 2.9, WIDE: 0.07 };
-export const DRAFT = { SLOT_S: 10, P: 1 / 9, MIN_S: 3, MAX_S: 8, MIN_HZ: 0.5, MAX_HZ: 2, MIN_M: 0.0035, MAX_M: 0.007,
+// WR-1860 / WR-1864 (a less stiff flame): smooth sway at 0.7-2.3 Hz with only a small 8 Hz shiver; the body
+// leads the sway and the tip follows LAG s later, so a bend travels up the flame; the length and width breathe, the body bows
+// (CURL) and its upper tongue waves (TONGUE). All value noise; the tip's std stays inside the 1-4 px gate (tools/candle_test.mjs).
+export const STILL = { PUFF_HZ: 8, PUFF_M: 0.0002, DRIFT_HZ: 0.25, DRIFT_M: 0.0014, LEN_PUFF: 0.007, LEN_DRIFT: 0.012,
+  SWAY_HZ: 0.9, SWAY_M: 0.0015, SWAY2_HZ: 2.3, SWAY2_M: 0.0005, LEN_SWAY_HZ: 1.7, LEN_SWAY: 0.028,
+  CURL_HZ: 1.3, CURL_M: 0.0012, WIDE_HZ: 2.2, WIDE: 0.07, LAG: 0.16, LEAD: 0.8, TONGUE_HZ: 2.6, TONGUE_M: 0.0009 };
+export const DRAFT = { SLOT_S: 10, P: 1 / 9, MIN_S: 3, MAX_S: 8, MIN_HZ: 0.5, MAX_HZ: 1.7, MIN_M: 0.0035, MAX_M: 0.007,
   STRETCH: 0.14, DIM: 0.06 };
 
 function mix32(h) {
@@ -79,7 +68,8 @@ export function draftIn(key, s) {
 
 export function createCandle(seed = 'candlelit-study') {
   const K = seedKey(seed);
-  const out = { t: 0, tipX: 0, len: 1, bright: 1, draft: 0, waxX: 0, curl: 0, wide: 1 };
+  const out = { t: 0, tipX: 0, len: 1, bright: 1, draft: 0, waxX: 0, curl: 0, wide: 1, tongue: 0 };
+  const sway = (t) => STILL.SWAY_M * vnoise(K, 7, t * STILL.SWAY_HZ) + STILL.SWAY2_M * vnoise(K, 8, t * STILL.SWAY2_HZ);
   // Only the current and the previous slot can be active; both are summed, so the sum is continuous.
   function draftAt(t) {
     const s = Math.floor(t / DRAFT.SLOT_S);
@@ -101,18 +91,18 @@ export function createCandle(seed = 'candlelit-study') {
     if (!Number.isFinite(t) || t < 0) t = 0;
     const p = t * STILL.PUFF_HZ, d = t * STILL.DRIFT_HZ;
     const dr = draftAt(t);
-    const sw = t * STILL.SWAY_HZ, sw2 = t * STILL.SWAY2_HZ, ls = t * STILL.LEN_SWAY_HZ;
-    const tipX = STILL.PUFF_M * vnoise(K, 1, p) + STILL.DRIFT_M * vnoise(K, 2, d) + dr.x
-      + STILL.SWAY_M * vnoise(K, 7, sw) + STILL.SWAY2_M * vnoise(K, 8, sw2);
-    const lenSway = STILL.LEN_SWAY * vnoise(K, 9, ls);
+    const late = sway(Math.max(0, t - STILL.LAG));
+    const tipX = STILL.PUFF_M * vnoise(K, 1, p) + STILL.DRIFT_M * vnoise(K, 2, d) + dr.x + late;
+    const lenSway = STILL.LEN_SWAY * vnoise(K, 9, t * STILL.LEN_SWAY_HZ);
     const len = 1 + STILL.LEN_PUFF * vnoise(K, 3, p + 0.5) + STILL.LEN_DRIFT * vnoise(K, 4, d + 0.5) + lenSway
       + DRAFT.STRETCH * dr.env;                                // a draft pulls the flame long and thin
     // Light follows the flame's size; a draft makes it gutter (slightly dimmer while it leans).
     const bright = 1 + 0.025 * vnoise(K, 5, p + 0.25) + 0.012 * vnoise(K, 6, d + 0.25) + 0.6 * lenSway - DRAFT.DIM * dr.env;
     out.t = t; out.tipX = tipX; out.len = len; out.bright = bright; out.draft = dr.env;
-    // The body bows sideways between base and tip (metres at mid height), and its width breathes about 1.
-    out.curl = STILL.CURL_M * vnoise(K, 10, t * STILL.CURL_HZ) + 0.25 * dr.x;
+    // The body bows sideways between base and tip (metres at mid height), ahead of the tip; its width breathes about 1.
+    out.curl = STILL.CURL_M * vnoise(K, 10, t * STILL.CURL_HZ) + STILL.LEAD * (sway(t) - late) + 0.25 * dr.x;
     out.wide = 1 + STILL.WIDE * vnoise(K, 11, t * STILL.WIDE_HZ);
+    out.tongue = STILL.TONGUE_M * vnoise(K, 12, t * STILL.TONGUE_HZ) * (1 + dr.env);
     // The molten pool is a horizontal mirror under the flame: the flame's highlight in it sits under the flame's middle.
     out.waxX = 0.5 * tipX;
     return out;
@@ -120,12 +110,20 @@ export function createCandle(seed = 'candlelit-study') {
   return { at, key: K };
 }
 
-// WR-1866 (better defined steam over the cup): three thin strands of steam rise from the tea. The old
-// steam was two sine wisps that repeated every 60 s (phase / 60) and read as one soft smear. Now each strand's sideways
-// position and its density are value noise at the delayed time t - h * RISE_S; no time reaches the shader.
+// WR-1866: three strands of steam; offset and density are value noise at the delayed time t - h * RISE_S (no time in the shader).
 // x: sideways offset in pane units at heights j / (N - 1) of the plume; d: density 0..1 at heights j / 3.
 export const STEAM = { STRANDS: 3, N: 8, RISE_S: 9, X_HZ: [0.32, 0.23, 0.27], AMP: 0.024, LEAN: 0.016, LEAN_HZ: 0.12,
-  D_HZ: [0.21, 0.17, 0.25], T0: 1000, H: 0.19 };   // H: the plume's height on screen, pane units
+  D_HZ: [0.21, 0.17, 0.25], T0: 1000, H: 0.19,     // H: the plume's height on screen, pane units
+  // WR-1866: own start (X0, from the cup's middle) and height (TOP, share of H) per strand; they draw together (GATHER).
+  X0: [-0.017, 0.003, 0.016], TOP: [1.0, 0.60, 0.80], GATHER: 0.6, SWAY0: 0.30, SWAY1: 1.50, W0: 0.0036, W1: 0.0125,
+  BAND: 0.12 };   // the shader draws steam this far either side of the cup's middle (was 0.08: the widest sway was cut off straight)
+// A strand's centre line (pane units from the cup's middle) and half width at height hh (0..1 of H); x8: its 8 offsets from steamAt.
+// scene.js draws exactly this; tools/study_wr1865_pixels_test.mjs looks for the strands along it.
+export function steamLine(s, hh, x8) {
+  const g = Math.min(Math.max(hh * (STEAM.N - 1), 0), STEAM.N - 1), i = Math.min(Math.floor(g), STEAM.N - 2);
+  const f = g - i, sway = x8[i] + (x8[i + 1] - x8[i]) * f * f * (3 - 2 * f);   // scene.js hat8
+  return { x: STEAM.X0[s] * (1 - STEAM.GATHER * hh) + sway * (STEAM.SWAY0 + STEAM.SWAY1 * hh), w: STEAM.W0 + STEAM.W1 * hh };
+}
 export function steamAt(key, t) {
   if (!Number.isFinite(t) || t < 0) t = 0;
   const x = [], d = [];
@@ -143,9 +141,7 @@ export function steamAt(key, t) {
   return { x, d };
 }
 
-// WR-1867: the camera looks forward and down, and the window must sit inside the wall instead of reading flat,
-// so the glass and its frame lie S (a share of the distance to the camera's vanishing point)
-// behind the wall plane. A point g in the glass plane is drawn at vp + (g - vp) * (1 - S), vp = (aspect / 2, VPY): the point
+// WR-1867: the glass and its frame lie S (a share of the distance to the camera's vanishing point) behind the wall plane. A point g in the glass plane is drawn at vp + (g - vp) * (1 - S), vp = (aspect / 2, VPY): the point
 // the camera's forward direction runs into (VPY > 1: the horizon lies above the frame). LP: how far the stone sill
 // projects in front of the wall, SILL_T its front face's height, HORN how far it extends past the opening.
 export const REVEAL = { S: 0.07, VPY: 1.1, LP: 0.05, SILL_T: 0.016, HORN: 0.02, DEPTH: 0.12 };
@@ -191,8 +187,7 @@ export function motesAt(key, t) {
   return out;
 }
 
-// WR-1865 (the three books must not read sideways and flat, as on a bookshelf): the stack is three boxes lying on the
-// desk, seen the way the open book is: the camera a little above the desk, looking forward and down, so a point's screen y is
+// WR-1865: the stack is three boxes on the desk, seen forward and down like the open book: a point's screen y is
 // its height z plus its depth d / BOOK_DEPTH_K. Each box: centre cx, cd, half sizes hx, hd, yaw in degrees,
 // from height zb to zt, in pane units from books.x0 / books.y0. spine: 'front' long edge, 'left' short end.
 export const BOOK_DEPTH_K = 3;
@@ -201,10 +196,7 @@ export const BOOKS = [
   { name: 'red', cx: 0.123, cd: 0.088, hx: 0.092, hd: 0.064, yaw: -8.0, zb: 0.030, zt: 0.052, spine: 'front' },
   { name: 'tan', cx: 0.118, cd: 0.088, hx: 0.072, hd: 0.040, yaw: 13.0, zb: 0.052, zt: 0.079, spine: 'left' },
 ];
-// The ray through screen point (x, y) of the camera hits the stack where? x, y in pane units relative to the stack's left
-// edge and front-on-desk line (y = height z + d / BOOK_DEPTH_K). Returns the nearest hit { book, face: 'top' | 'front' |
-// 'left' | 'right', d, z } or null. This is the same test the shader runs per pixel (scene.js bookHit), kept here so the tests
-// read the same geometry; a hit on a side face is the first footprint edge the ray meets, on the top the first point below zt.
+// Nearest hit { book, face, d, z } or null of the ray through (x, y), relative to the stack; the shader's test, for the tests.
 export function stackHit(x, y) {
   let best = null;
   BOOKS.forEach((b, k) => {
@@ -292,13 +284,9 @@ export function layout(aspect) {
 // Drop simulation options for a window winH pane units tall (sim units: window height = 1). The window is only part of
 // the view, so the drops are scaled to keep rain-window's on-screen size. px: one 1080p view pixel in pane units.
 export function studyRain(winH, px) {
-  // WR-1552 (smaller rain drops): landing radii 1.1-6.9 px drawn as u^3 (mean 2.8, median 1.9, was
-  // 2-9 as u^2, mean 4.3, median 3.2), so most beads are tiny (never below rain-window's 1.1 px floor: smaller specks read as
-  // stars), a few are medium and only the rare large ones release and run (tools/study_trails_test.mjs: 10+ trailed heads in >= 90 %).
-  // WR-1860 (thinner trails behind the running drops): a trail is 0.20 of its drop's radius wide (was
-  // 0.34: 3-4 px wide at the live tier, now 2 px or less). The number of trails is not cut: a larger release size (crit 4.9
-  // instead of 4.6) already drops tools/study_trails_test.mjs to 74.8 % of samples with 10+ trailed heads (gate 90 %, L-0028).
-  return { px: px / winH, rate: 2.0 * 150 * winH * winH, dropR: [1.1, 5.8], dropPow: 3, trailW: 0.20 };
+  // WR-1552: landing radii 1.1-6.9 px as u^3, mostly tiny (smaller than 1.1 px reads as stars). WR-1860 / WR-1863: thin, faint,
+  // short-lived trails; 10+ trailed heads (tools/study_trails_test.mjs, L-0028).
+  return { px: px / winH, rate: 2.0 * 150 * winH * winH, dropR: [1.1, 5.8], dropPow: 3, trailW: 0.15, trailCut: 0.55, trailAmp: 0.5 };
 }
 
 // Radius (pane units, measured on the desk) of the pillar's shadow around its base, from the flame centre at len = 1.
@@ -309,10 +297,7 @@ export function deskShadowR(L, drop = 0) {
   return L.candle.r * hc / (hc - hr);
 }
 
-// WR-1868 (the candle melts slowly): the pillar burns down and the flame stays at the wick. The burnt
-// length is ONE smooth, strictly increasing function of the time (a JS double): MAX_M * (1 - exp(-t / TAU_S)). It starts at about
-// 3 mm an hour (a 7 cm pillar in still air) and slows as the wick sinks into the cup it has made, so a long play never ends the
-// candle and never resets: 8.5 mm at 3 h, 15.4 at 6 h, 20.9 at 9 h, 22.5 at 10 h. Nothing in it wraps (no phase, no period).
+// WR-1868: the pillar burns down by MAX_M * (1 - exp(-t / TAU_S)), about 3 mm the first hour, 21 mm at 9 h; never wraps.
 export const MELT = { MAX_M: 0.044, TAU_S: 14 * 3600 };
 export function burnedM(t) {
   if (!Number.isFinite(t) || t < 0) t = 0;
@@ -364,9 +349,7 @@ export function dripsAt(key, t) {
   return out;
 }
 
-// WR-1869: a magical pen writes into the book and the pages then turn to the next; round 2: a bolder pen writing readable
-// poetry, a few poems in turn. The open book is drawn by the shader
-// (scene.js); this is its clock. Time is cut into slots of SLOT_S seconds. In every slot a pen appears above the right page
+// WR-1869: the clock of the open book that writes and turns. Time is cut into slots of SLOT_S seconds. In every slot a pen appears above the right page
 // and writes one poem (poems.json, timed by hand.js), lifts away and the leaf turns; order and timings are hashed per slot.
 // Everything is a function of t: nothing is stored, nothing wraps.
 export const STUDY = { SLOT_S: 210, W0: [6, 36], SPEED_J: 0.08, FADE_S: 5, APPEAR_S: 3, HOLD: [12, 40], TURN: [8, 11], FRESH_S: 2.2,
@@ -380,10 +363,8 @@ export function setPoems(list, hand) {
   return POEMS;
 }
 export const getPoems = () => POEMS;
-// The poem written on the right page of slot s (s may be down to -2 * count: the earlier left pages): the poems in a hashed shuffle
-// per cycle of count slots, so each appears once per cycle; any two slots up to two apart carry different poems (the left page, the
-// right page and the leaf never show the same poem): a cycle's first two poems are swapped for later ones when they equal one of the
-// last two of the cycle before (needs five poems or more, so the last two of a cycle are never touched by its own fix).
+// The poem of slot s (down to -2 * count): a hashed shuffle per cycle of count slots; slots up to two apart always differ
+// (a cycle's first two are swapped away from the last two before; needs five poems or more).
 export function poemOf(key, s) {
   const n = POEMS.length;
   if (!n) return -1;
