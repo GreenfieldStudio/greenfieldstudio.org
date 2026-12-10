@@ -23,14 +23,15 @@ const sound = mountSound({ el: document.getElementById('sound'), worklet: 'sound
 mountControls({ stage: document.getElementById('stage'), sound });
 const mixer = mountMixer({ el: document.getElementById('sound'), sound, key: 'wa-mix-candlelit-study',
   layers: [{ id: 'rain', label: 'Rain' }, { id: 'wind', label: 'Wind', def: 0.5 }] });
-// modes.js loads after the page; the visitor's piano choice holds before that too.
+// The piano choice holds before modes.js has loaded; nothing it moves is stored.
 let early = false;
 try { const q = new URLSearchParams(location.search).get('sound'); early = q === 'piano' || q !== 'rain' && localStorage.getItem('wa-mode-candlelit-study') === 'piano'; } catch {}
-if (early) sound.setMix?.({ rain: 0, wind: 0, room: 0, piano: 1 });
+const preset = (on, m) => { mixer.keep(!on); for (const k of ['rain', 'wind']) mixer.set(k, m[k], { save: false }); sound.setMix?.({ room: +!on, piano: +on }); };
+if (early) preset(true, { rain: 0, wind: 0 });
 afterLoad(() => import('./modes.js').then((m) => m.mountPianoMode({ el: document.getElementById('sound'), sound, mixer })).catch(() => {
   if (!sound.setMix) return;
-  if (early) sound.setMix({ ...mixer.own(), room: 1, piano: 0 });
-  document.getElementById('sound').insertAdjacentHTML('beforeend', '<p class="wa-sound-status">Rain and Piano buttons did not load; reload the page to try again.</p>');
+  if (early) preset(false, mixer.own());
+  document.getElementById('sound').insertAdjacentHTML('beforeend', '<p class="wa-sound-status">Sound mode buttons did not load; reload the page.</p>');
 }));
 try { navigator.audioSession.type = 'playback'; } catch {} // before any AudioContext
 afterLoad(() => import('./night.js').then((m) => m.mountNight(sound)).catch(() => {}));

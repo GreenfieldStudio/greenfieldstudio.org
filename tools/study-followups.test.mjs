@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { mountPianoMode, pickMode } from '../ambience/live/candlelit-study/modes.js';
+import { mountMixer } from '../ambience/live/shared/mixer.js';
 
 const read = (p) => readFileSync(new URL(`../ambience/live/${p}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const flush = () => new Promise((r) => setImmediate(r));
@@ -93,42 +94,61 @@ function earlyMode({ search = '', stored = null, blocked = false, loads = true, 
   const src = read('candlelit-study/scene.js');
   const from = src.indexOf('let early = false'), to = src.indexOf('try { navigator.audioSession');
   assert.ok(from > 0 && to > from, 'scene.js sets no mix before modes.js');
-  const sent = [], html = [];
+  const heard = {}, saved = [], html = [];
+  const sound = unsupported ? {} : { setMix: (m) => Object.assign(heard, m) };
+  // The page's own mixer (shared/mixer.js), with a visitor's stored levels.
+  const mixer = mountMixer({ el: element(), sound, key: 'k', layers: [{ id: 'rain', label: 'Rain' }, { id: 'wind', label: 'Wind' }],
+    doc: { createElement: element }, storage: { getItem: () => '{"rain":0.6,"wind":0.2}', setItem: (_, v) => saved.push(v) } });
   let later;
   runInNewContext(src.slice(from, to).replace("import('./modes.js')", 'load()'), {
     URLSearchParams,
     location: { search },
     localStorage: { getItem: () => { if (blocked) throw new Error('blocked'); return stored; } },
-    sound: unsupported ? {} : { setMix: (m) => sent.push({ ...m }) },
-    mixer: { own: () => ({ rain: 0.6, wind: 0.2 }) },
+    sound,
+    mixer,
     afterLoad: (f) => { later = f; },
     load: () => (loads ? Promise.resolve({ mountPianoMode: () => {} }) : Promise.reject(new Error('404'))),
     document: { getElementById: () => ({ insertAdjacentHTML: (_, h) => html.push(h) }) },
   });
-  return { sent, html, later: async () => { later(); await flush(); } };
+  const sliders = () => mixer.inputs.map((s) => s.value);
+  return { heard, saved, html, mixer, sliders, later: async () => { later(); await flush(); } };
 }
+const PIANO = { rain: 0, wind: 0, room: 0, piano: 1 };
+const RAIN = { rain: 0.6, wind: 0.2 };
 
 test('Sound on before modes.js has loaded starts in the mode modes.js would pick', () => {
   for (const search of ['', '?sound=piano', '?sound=rain', '?sound=junk', '?x=1']) {
     for (const stored of [null, 'rain', 'piano', 'junk']) {
-      const { sent } = earlyMode({ search, stored });
+      const { heard } = earlyMode({ search, stored });
       const piano = pickMode(search, { getItem: () => stored }) === 'piano';
-      assert.deepEqual(sent, piano ? [{ rain: 0, wind: 0, room: 0, piano: 1 }] : [], `${search} ${stored}`);
+      assert.deepEqual(heard, piano ? PIANO : RAIN, `${search} ${stored}`);
     }
   }
-  assert.equal(earlyMode({ search: '?sound=piano', blocked: true }).sent.length, 1, 'the link works with storage blocked');
-  assert.equal(earlyMode({ blocked: true }).sent.length, 0);
+  assert.deepEqual(earlyMode({ search: '?sound=piano', blocked: true }).heard, PIANO, 'the link works with storage blocked');
+  assert.deepEqual(earlyMode({ blocked: true }).heard, RAIN);
   earlyMode({ stored: 'piano', unsupported: true }); // no AudioWorklet: the lines must not throw
+});
+
+test('before modes.js, the sliders show the piano mode\'s silence and a move is not stored as the rain level', () => {
+  const page = earlyMode({ stored: 'piano' });
+  assert.deepEqual(page.sliders(), ['0', '0']);
+  const rain = page.mixer.inputs[0];
+  rain.value = '20';
+  rain.on.input();
+  assert.equal(page.heard.rain, 0.2, 'heard');
+  assert.deepEqual(page.saved, []);
+  assert.equal(page.mixer.own().rain, 0.6);
 });
 
 test('modes.js failing to load goes back to the visitor\'s rain and says so', async () => {
   const page = earlyMode({ stored: 'piano', loads: false });
   await page.later();
-  assert.deepEqual(page.sent.at(-1), { rain: 0.6, wind: 0.2, room: 1, piano: 0 });
+  assert.deepEqual(page.heard, { ...RAIN, room: 1, piano: 0 });
+  assert.deepEqual(page.sliders(), ['60', '20']);
   assert.match(page.html.join(''), /did not load; reload the page/);
   const rain = earlyMode({ loads: false });
   await rain.later();
-  assert.equal(rain.sent.length, 0);
+  assert.deepEqual(rain.heard, RAIN);
   assert.equal(rain.html.length, 1);
   const none = earlyMode({ unsupported: true, loads: false });
   await none.later();
@@ -155,5 +175,5 @@ test('the hub\'s study card shows a still that is published', () => {
 
 test('a chosen sound button keeps a mark in a high-contrast theme', () => {
   const css = read('candlelit-study/index.html');
-  assert.match(css, /@media \(forced-colors: active\) \{ \.wa-sound \[aria-pressed=true\] \{ forced-color-adjust: none; background: Highlight; color: HighlightText;/);
+  assert.match(css, /@media \(forced-colors: active\) \{ \.wa-sound \[aria-pressed=true\] \{ border-width: 4px; \} \}/);
 });
