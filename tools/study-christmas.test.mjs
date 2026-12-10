@@ -29,7 +29,7 @@ const el = () => {
 // A fake mixer like shared/mixer.js: a box with a Rain and a Wind slider, each in its own label.
 function fakeMixer() {
   const box = el(), levels = { rain: 1, wind: 0.5 }, inputs = ['rain', 'wind'].map(() => { const l = el(), s = el(); l.appendChild(s); box.appendChild(l); return s; });
-  return { box, inputs, levels, own: () => ({ rain: 1, wind: 0.5 }), keep: () => {}, set: (id, v) => { levels[id] = v; return true; } };
+  return { box, inputs, levels, mix: () => ({ ...levels }), own: () => ({ rain: 1, wind: 0.5 }), keep: () => {}, set: (id, v) => { levels[id] = v; return true; } };
 }
 function page(search, { mount, storage = null } = {}) {
   const canvas = el(); canvas.setAttribute('aria-label', 'rain words');
@@ -73,7 +73,8 @@ test('a Christmas visit: snow, the carols, and the picture is described with sno
   await settle();
   assert.ok(p.sky.snow && p.mounts.length === 1 && p.shown.join() === 'true');
   assert.equal(p.modes.mode(), 'carols');
-  assert.equal(p.calls.at(-1).carols, 1);
+  assert.equal(p.calls.findLast((c) => 'carols' in c).carols, 1);
+  assert.equal(p.calls.at(-1).rain, 0);
   assert.equal(p.canvas.attrs['aria-label'], SNOW_LABEL);
   p.modes.buttons[1].click();
   assert.equal(p.modes.mode(), 'piano');
@@ -157,6 +158,50 @@ test('review round 1: pressing the carols the snow chose makes them the visitor\
   p.scenes.buttons[0].click();
   await settle();
   assert.equal(p.modes.mode(), 'carols');
+});
+
+test('review round 2: pressing the carols the snow chose is stored, so a later visit to the Study keeps them', async () => {
+  const saved = new Map([['wa-mode-candlelit-study', 'rain']]);
+  const storage = { getItem: (k) => saved.get(k) ?? null, setItem: (k, v) => { saved.set(k, v); } };
+  const p = page('', { storage });
+  assert.equal(p.modes.mode(), 'rain');
+  p.scenes.buttons[1].click();
+  await settle();
+  assert.equal(saved.get('wa-mode-candlelit-study'), 'rain', 'the snow alone stores nothing');
+  p.modes.buttons[2].click();
+  assert.equal(saved.get('wa-mode-candlelit-study'), 'carols');
+  assert.equal(page('', { storage }).modes.mode(), 'carols', 'a reload on the Study keeps the carols');
+});
+
+test('review round 2: changing scene keeps the Wind level under the piano, and gives the Rain level back on the Study', async () => {
+  // Built by hand (not page()) so the test itself enters through the page's own entry points, mountPianoMode and mountScenes.
+  const card = el(), calls = [], mixer = fakeMixer(), sky = { snow: false }, doc = { createElement: el, getElementById: () => el() };
+  card.appendChild(mixer.box);
+  const modes = mountPianoMode({ el: card, sound: { setMix: (m) => calls.push({ ...m }) }, mixer, doc, storage: null, search: '?sound=piano' });
+  const scenes = mountScenes({ el: card, sky, modes, doc, search: '', history: { replaceState() {} }, mount: () => ({ show() {} }) });
+  mixer.levels.wind = 0.7; mixer.levels.rain = 0.6; // the visitor raised both sliders under the piano
+  const before = calls.length;
+  scenes.buttons[1].click();
+  await settle();
+  assert.equal(mixer.levels.wind, 0.7, 'the snow leaves Wind where the visitor put it');
+  assert.ok(calls.slice(before).every((c) => !('wind' in c)), 'no wind level sent for the snow');
+  assert.equal(mixer.levels.rain, 0);
+  scenes.buttons[0].click();
+  await settle();
+  assert.equal(modes.mode(), 'piano');
+  assert.equal(mixer.levels.wind, 0.7);
+  assert.equal(mixer.levels.rain, 0.6, 'the Study gives back the Rain the snow took away');
+  assert.equal(calls.at(-1).rain, 0.6);
+});
+
+test('review round 2: the card names no rain, so it is true in the snow too (a text change: no added page weight)', () => {
+  const card = 'A candle burning on a desk by a window at night,';
+  const links = JSON.parse(readFileSync(new URL('../ambience/live/links.json', import.meta.url), 'utf8'));
+  const sentence = JSON.stringify(links).match(/"sentence":"(A candle burning on a desk[^"]*)"/)[1];
+  for (const [name, text] of [['links.json', sentence], ['index.html', read('index.html')], ['live index', readFileSync(new URL('../ambience/live/index.html', import.meta.url), 'utf8')]]) {
+    assert.ok(text.includes(card), `${name} card says "by a window"`);
+    assert.doesNotMatch(text, /desk by a rainy window/, name);
+  }
 });
 
 test('review round 1: show(false) really hides the Christmas canvases (ui.css display: block beats [hidden])', async () => {

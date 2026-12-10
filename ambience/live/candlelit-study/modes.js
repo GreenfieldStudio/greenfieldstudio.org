@@ -88,8 +88,9 @@ export function mountPianoMode({ el, sound, mixer, doc = document, storage = def
     const b = doc.createElement('button');
     b.type = 'button'; b.className = 'wa-btn'; b.textContent = m.label;
     b.setAttribute('aria-pressed', 'false');
-    // The pressed button keeps the visitor's levels; any press is the visitor's own choice, so the snow no longer owns the mode.
-    b.addEventListener('click', () => { forced = false; if (m.id !== mode) setMode(m.id); });
+    // The pressed button keeps the visitor's levels; any press is the visitor's own choice, so the snow no longer owns the mode
+    // and the choice is stored even when the snow had already picked it (review round 2).
+    b.addEventListener('click', () => { forced = false; if (m.id !== mode) setMode(m.id); else store(m.id); });
     group.appendChild(b);
     return b;
   });
@@ -132,23 +133,38 @@ export function mountPianoMode({ el, sound, mixer, doc = document, storage = def
     buttons.forEach((b, i) => mark(b, MODES[i].id === id));
     note.textContent = noteFor(id, snow);
     apply(id);
-    if (save) { try { storage && storage.setItem(MODE_KEY, id); } catch { /* blocked storage: the mode lasts for this visit */ } }
+    if (save) store(id);
     return true;
+  }
+  function store(id) {
+    try { storage && storage.setItem(MODE_KEY, id); } catch { /* blocked storage: the mode lasts for this visit */ }
   }
 
   // WR-2282: the Christmas scene calls this. Snow hides the Rain button and the Rain slider (the rain layer stays at 0); a
   // rain mode moves to the carols for the snow, and back to rain when the snow ends, unless the visitor picked a sound since.
   // Nothing here is stored.
+  // Review round 2: under the piano or the carols the snow moves only the rain layer (to 0) and gives the visitor's level
+  // back when it ends, if the mode is still the same; Wind and the piano keep the levels the visitor set.
   const rainRow = mixer && mixer.inputs && mixer.inputs[0] ? mixer.inputs[0].parentNode : null;
+  let rainBefore = null; // { mode, rain }: the Rain level the snow took away, for the end of the snow
+  function holdRain(v) {
+    if (mixer && mixer.set) mixer.set('rain', v, { save: false });
+    if (sound && sound.setMix) sound.setMix({ rain: v });
+  }
   function setSnow(on) {
     on = !!on;
     if (on === snow) return;
     snow = on;
     // style.display, not `hidden`: .wa-btn and .wa-sound-vol set display: inline-flex, which wins over [hidden].
     for (const x of [buttons[0], rainRow]) if (x && x.style) x.style.display = on ? 'none' : '';
-    if (on && mode === 'rain') { forced = true; setMode('carols', { save: false }); }
+    if (on && mode === 'rain') { forced = true; rainBefore = null; setMode('carols', { save: false }); }
     else if (!on && forced) { forced = false; setMode('rain', { save: false }); }
-    else if (on) apply(mode); // the rain layer to 0 under the piano or the carols
+    else if (on) {
+      const was = mixer && mixer.mix ? Number(mixer.mix().rain) : NaN;
+      rainBefore = Number.isFinite(was) ? { mode, rain: was } : null;
+      holdRain(0);
+    } else if (rainBefore && rainBefore.mode === mode) holdRain(rainBefore.rain);
+    if (!on) rainBefore = null;
     note.textContent = noteFor(mode, snow);
   }
 
