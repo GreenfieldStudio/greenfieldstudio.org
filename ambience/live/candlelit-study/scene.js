@@ -23,8 +23,16 @@ const sound = mountSound({ el: document.getElementById('sound'), worklet: 'sound
 mountControls({ stage: document.getElementById('stage'), sound });
 const mixer = mountMixer({ el: document.getElementById('sound'), sound, key: 'wa-mix-candlelit-study',
   layers: [{ id: 'rain', label: 'Rain' }, { id: 'wind', label: 'Wind', def: 0.5 }] });
-// Piano mode (modes.js, WR-1871) loads after the page; the piano itself comes with the worklet.
-afterLoad(() => import('./modes.js').then((m) => m.mountPianoMode({ el: document.getElementById('sound'), sound, mixer })).catch(() => {}));
+// The piano choice holds before modes.js has loaded; nothing it moves is stored.
+let early = false;
+try { const q = new URLSearchParams(location.search).get('sound'); early = q === 'piano' || q !== 'rain' && localStorage.getItem('wa-mode-candlelit-study') === 'piano'; } catch {}
+const preset = (on, m) => { mixer.keep(!on); for (const k of ['rain', 'wind']) mixer.set(k, m[k], { save: false }); sound.setMix?.({ room: +!on, piano: +on }); };
+if (early) preset(true, { rain: 0, wind: 0 });
+afterLoad(() => import('./modes.js').then((m) => m.mountPianoMode({ el: document.getElementById('sound'), sound, mixer })).catch(() => {
+  if (!sound.setMix) return;
+  if (early) preset(false, mixer.own());
+  document.getElementById('sound').insertAdjacentHTML('beforeend', '<p class="wa-sound-status">Sound mode buttons did not load; reload the page.</p>');
+}));
 try { navigator.audioSession.type = 'playback'; } catch {} // before any AudioContext
 afterLoad(() => import('./night.js').then((m) => m.mountNight(sound)).catch(() => {}));
 
@@ -1252,7 +1260,7 @@ void main() {
     // WR-1872: the desk's back edge is a 3 px lip that catches the light, and a dark crease where it meets the wall.
     col *= (1.0 + 0.20 * (1.0 - smoothstep(0.0022, 0.0034, dd))) * (1.0 - 0.38 * (1.0 - smoothstep(0.0, 0.0010, dd)));
     // Front edge of the desk: a lit bevel, then the darker edge face.
-    if (p.y < 0.03) col *= mix(0.95, 1.25, smoothstep(0.02, 0.03, p.y));
+    if (p.y - uView.x < 0.03) col *= mix(0.95, 1.25, smoothstep(0.02, 0.03, p.y - uView.x));
     // WR-1882: ink pot and pen, a letter on its envelope with a broken seal, a matchbox with its drawer out, and
     // spectacles at the far end, each with a contact line and a cast shade (layout: DESK_PROPS in candle.js, tools/study_desk_test.mjs).
     {

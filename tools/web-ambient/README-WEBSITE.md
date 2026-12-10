@@ -184,3 +184,13 @@ package.
   viewport at 1600x630, 360x485 dpr 2 and 1920x1008, `?holdscale=1&t0=600`), scaled to 800x315, 360x485 and 1200x630.
 - Weight at `load`, counted as `tools/audit.mjs` counts, five runs each with `main` merged in: desktop 298.0 to 299.2 KB,
   phone 299.2 KB (`links.json` counted in the higher numbers), of 300. The two stills are smaller than before to stay under.
+
+# Live scene follow-ups, 2026-12-10 (WR-1903)
+
+- Changed here and in web-ambient (draft PR from `claude/wr1903-study-followups`, stacked on the WR-2283 pictures branch):
+  `candlelit-study/scene.js` (desk front edge measured from the picture's foot; piano choice held before `modes.js` loads, and
+  a line when it does not load), `modes.js` (piano level kept for the visit), `loadguard.js` (paused words), `index.html`
+  (high-contrast mark on chosen sound buttons), the hub's study card (the study still) and `rain-window/scene.js`
+  (`WAFunnel?.mount`).
+- web-ambient PR 21 (Christmas, pickers) edits `scene.js`, `modes.js` and `sound.js` too: take it in by three-way merge.
+- Weight is tight: some older comments in the study `index.html` and `loadguard.js` were shortened to pay for the new lines.
