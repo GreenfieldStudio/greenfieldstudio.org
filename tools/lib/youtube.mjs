@@ -208,15 +208,24 @@ export function thumbSkipSummary(skippedIds, total) {
 }
 
 /**
- * Is this video really gone (deleted or made private)? The feed lists only a channel's newest ~15
- * videos, so "not in the feed" means nothing by itself. oEmbed answers 200 for a public video and
- * 401/403/404 for a private or deleted one. A network error or anything else counts as NOT gone:
- * a film stays on the page unless YouTube says it has left.
+ * Is this video no longer public (deleted, private or unlisted)? The feed lists only a channel's newest
+ * ~15 videos, so "not in the feed" means nothing by itself. oEmbed answers 401/403/404 for a private or
+ * deleted video, but 200 for a public AND for an unlisted one, so a 200 is followed by the watch page,
+ * and only a page about this video that says isUnlisted counts. A network error or anything else (a
+ * consent or bot-check page, 429, 5xx) counts as NOT gone: a film stays on the page unless YouTube
+ * says it has left.
  */
 export async function isGone(id) {
+  const url = `https://www.youtube.com/watch?v=${id}`;
   try {
-    const r = await fetch(`https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${id}`)}&format=json`, { headers: UA });
-    return r.status === 401 || r.status === 403 || r.status === 404;
+    const r = await fetch(`https://www.youtube.com/oembed?url=${encodeURIComponent(url)}&format=json`, { headers: UA });
+    if (r.status === 401 || r.status === 403 || r.status === 404) return true;
+    if (r.status !== 200) return false;
+    const w = await fetch(url, { headers: UA });
+    if (w.status !== 200) return false;
+    const page = await w.text();
+    // quotes inside a title or description are escaped (\"), so neither match can come from the owner's text
+    return page.includes(`"videoDetails":{"videoId":"${id}"`) && page.includes('"isUnlisted":true');
   } catch (_) { return false; }
 }
 

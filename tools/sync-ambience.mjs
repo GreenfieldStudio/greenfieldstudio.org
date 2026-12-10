@@ -86,6 +86,8 @@ if (!OFFLINE) {
   pruneThumbs(DIR, [...db.films.map((f) => f.id), 'coming-reef']); // coming-reef-*.webp is the no-film placeholder
   ensureSlugs(db); // a film the feed just brought in has no slug yet: without this its card links to "undefined/"
   db.films.sort((a, b) => (a.published < b.published ? 1 : a.published > b.published ? -1 : 0));
+  // the view count only serves this run's "Live:" filter; saved, it would mean a commit and a publish almost daily
+  for (const f of db.films) delete f.views;
   writeFileSync(DB, JSON.stringify(db, null, 2) + '\n');
 } else if (!CHECK && slugsAdded) {
   writeFileSync(DB, JSON.stringify(db, null, 2) + '\n'); // --offline still records new slugs

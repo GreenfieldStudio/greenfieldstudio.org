@@ -52,8 +52,9 @@ Every number in a post should come from a real tool run or a measurement in the 
 **Greenfield Ambience films** come from the channel's public feed: `sync-ambience` self-hosts each
 thumbnail, records the film in `assets/media/ambience/films/films.json` and rewrites the list on
 `/ambience/`. Unlisted, private or still-processing uploads aren't in the feed, so they stay off the
-site by themselves; a film that is no longer in the feed is removed only if YouTube (oEmbed) says it
-is private or deleted, because the feed reaches back just ~15 videos; with no public film the page shows a "coming soon" card. A film plays in
+site by themselves; a film that is no longer in the feed is removed only if YouTube says it is private
+or deleted (oEmbed) or unlisted (its watch page; a bot-check or consent page keeps the film), because
+the feed reaches back just ~15 videos; with no public film the page shows a "coming soon" card. A film plays in
 YouTube's privacy-enhanced player (youtube-nocookie.com) inside a dialog, created only on click.
 Each card's length, "4K" and frame rate are read from the film's own description, so a spec is never
 shown that the video doesn't state.
@@ -99,7 +100,8 @@ the feeds differ from the committed lists it commits only the generated files (`
 `index.html`, `assets/media/ambience/films/`, `assets/media/shorts/`) straight to `main` as
 `github-actions[bot]`, then publishes with `deploy.mjs --push --base .live`. CI has only `main`, so
 `--base` borrows the game build and the press downloads from the live `gh-pages` branch; the game is
-never rebuilt there. It publishes whenever the live lists differ from `main`'s, so a deploy that failed
+never rebuilt there. It publishes whenever a list, thumbnail, generated page or the sitemap on `main`
+differs from the live one (`tools/live-stale.mjs`), so a deploy that failed
 after its commit is retried the next day; publishing sends everything on `main`, so merging to `main`
 means "approved to go live". It refuses to run if any other file changed, and a feed that comes back empty is
 treated as a bad response, not as "every video was removed". `npm run audit` fails if a page differs
