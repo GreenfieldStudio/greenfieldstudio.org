@@ -176,7 +176,7 @@ package.
   then the re-lay is on the website, website PR 43: `night.js` here has it, do not port it a second time.)
 - Changed here only, to port back to web-ambient before the next take-in: one comment line in `candlelit-study/candle.js` (WR-1860).
 - Weight at load, `tools/audit.mjs` (Dec 5): study 296 KB desktop, 297 KB phone, of 300.
-- `still-wide.webp`, `still-tall.webp` and `share.jpg` still show the Dec 3 look.
+- `still-wide.webp`, `still-tall.webp` and `share.jpg` still show the Dec 3 look. (Dec 5 state; replaced on Dec 10, see below.)
 
 # Candlelit Study pictures, 2026-12-10 (WR-2283)
 
