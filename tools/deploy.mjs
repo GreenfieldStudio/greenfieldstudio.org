@@ -16,6 +16,9 @@
  * deploy, on top of its current tip (the repo's ruleset now forbids force-pushes and deletion;
  * before that every deploy was one force-pushed orphan commit). Git stores an unchanged file once,
  * so only a changed game build adds its 35 MB to the history.
+ * A new game build keeps the hashed files of the one before it in play/assets/ (one generation),
+ * so a page loaded just before the publish can still fetch its lazy chunks (tools/lib/keep-assets.mjs).
+ * The dry run does not contact the remote, so its file count leaves these out.
  * Pages must be set to "Deploy from a branch: gh-pages / (root)".
  *
  * CI (.github/workflows/videos.yml) has only `main`, so it has neither generated input. `--base <dir>`
@@ -29,6 +32,7 @@ import { fileURLToPath } from 'node:url';
 import { CLOUDFLARE_BEACON_TOKEN as TOKEN, BEACON_SRC, PRIVACY_MARKER, beaconTag, countsPage, tokenLooksValid } from './analytics.mjs';
 import { SIGNUP, PRIVACY_SIGNUP_MARKER, signupProblems } from './signup.mjs';
 import { strictOptions } from './lib/args.mjs';
+import { ASSET_DIR, MANIFEST, planKeep } from './lib/keep-assets.mjs';
 
 strictOptions(['push', 'staging', 'base']);
 
@@ -147,8 +151,9 @@ if (!PUSH) {
 // ── publish ─────────────────────────────────────────────────────────────────────
 // A normal commit on top of the current gh-pages tip, pushed as a plain fast-forward. The repo's
 // ruleset on gh-pages refuses force-pushes and deletion, so history is never rewritten: the new
-// commit's tree is exactly the assembled site (files that left the site leave the branch), and
-// nothing is committed when that tree is already what gh-pages holds.
+// commit's tree is the assembled site (files that left the site leave the branch) plus the previous
+// game build's hashed assets and play/assets-manifest.json (see below), and nothing is committed
+// when that tree is already what gh-pages holds.
 let remote = process.env.DEPLOY_REMOTE || '';
 if (!remote) { try { remote = git(['remote', 'get-url', 'origin']); } catch (_) { die('no `origin` remote on the site repo. Add one: git remote add origin <url>'); } }
 const shown = remote.replace(/\/\/[^@/]*@/, '//***@');
@@ -209,6 +214,28 @@ if (tip) {
   requireTipSource(gitOrDie(['log', '-1', '--format=%B', 'FETCH_HEAD']));
   gitOrDie(['reset', '-q', '--mixed', 'FETCH_HEAD']);
   if (gitOrDie(['rev-parse', 'HEAD']) !== tip) die(`fetched gh-pages is not the tip ${tip} that the remote announced; try again.`);
+}
+
+// ── keep the previous game build's hashed assets (the rule: tools/lib/keep-assets.mjs) ─────
+{
+  const assetDir = join(OUT, ASSET_DIR);
+  const manifestFile = join(OUT, MANIFEST);
+  // Regular files of the live game only (mode 100...), one "<mode> <type> <id>\t<path>" per line.
+  const livePaths = tip
+    ? gitOrDie(['ls-tree', '-r', 'HEAD', '--', 'play'], 'listing the live game').split('\n').filter((l) => l.startsWith('100')).map((l) => l.slice(l.indexOf('\t') + 1))
+    : [];
+  const plan = planKeep({
+    newNames: existsSync(assetDir) ? readdirSync(assetDir, { withFileTypes: true }).filter((e) => e.isFile()).map((e) => e.name) : [],
+    borrowedText: existsSync(manifestFile) ? readFileSync(manifestFile, 'utf8') : null,
+    liveText: livePaths.includes(MANIFEST) ? gitOrDie(['show', `HEAD:${MANIFEST}`], 'reading the live asset list') : null,
+    liveNames: livePaths.filter((p) => p.startsWith(`${ASSET_DIR}/`)).map((p) => p.slice(ASSET_DIR.length + 1)),
+  });
+  if (plan.unreadable) console.warn(`deploy: warning: ${MANIFEST} on the live site is unreadable; no previous asset files are kept this time.`);
+  // git writes the files itself (git() above decodes and trims text); autocrlf off keeps the published bytes.
+  if (plan.restore.length) gitOrDie(['-c', 'core.autocrlf=false', 'checkout', '-q', 'HEAD', '--', ...plan.restore.map((n) => `${ASSET_DIR}/${n}`)], 'restoring the previous asset files');
+  for (const n of plan.remove) rmSync(join(assetDir, n), { force: true });
+  if (plan.manifest) writeFileSync(manifestFile, JSON.stringify(plan.manifest, null, 1) + '\n');
+  if (plan.manifest?.carried.length) console.log(`deploy: kept ${plan.manifest.carried.length} asset file(s) of the previous game build.`);
 }
 gitOrDie(['add', '-A']);
 let changed = true;

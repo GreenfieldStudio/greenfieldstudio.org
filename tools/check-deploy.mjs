@@ -11,6 +11,7 @@
  * dry run. The ancestry guard (WS-01) is covered by: a stale checkout, a checkout that left main, a
  * deploy that would drop the live source, a folder that is not a git checkout, a remote without main,
  * a gh-pages tip without a source line, and a shallow (CI-style) checkout that must still pass.
+ * The "assets:" tests cover keeping the previous game build's hashed files (tools/lib/keep-assets.mjs).
  * Nothing here touches GitHub, the real .deploy/ folder or the real gh-pages branch.
  */
 import assert from 'node:assert/strict';
@@ -359,6 +360,175 @@ test('WS-01: a shallow checkout (CI) at main still deploys when the live source 
   assert.equal(count(remote), 2);
   assert.ok(show(remote, 'index.html').includes('home v2'));
   rmSync(ci, { recursive: true, force: true });
+});
+
+// ── the previous game build's hashed assets stay published (one generation) ────
+const MANIFEST = 'play/assets-manifest.json';
+const A = 'MultiTab-AAAAaaaa.js';
+const B = 'MultiTab-BBBBbbbb.js';
+const C = 'MultiTab-CC-c_ccc.js';
+const SHARED = 'en.rest-SSSSssss.css';
+// CRLF and non-UTF-8 bytes: a carried file must come back byte for byte, not through a text pipe.
+const body = (name) => Buffer.concat([Buffer.from(`// ${name}\r\n`), Buffer.from([0xff, 0x00, 0x20, 0x0a, 0x0a])]);
+// What sync-game does: play/ is removed and replaced by the new build.
+function syncGame(names) {
+  rmSync(join(SITE, 'play'), { recursive: true, force: true });
+  writeSite();
+  put(join(SITE, 'press', 'files', 'logo.txt'), 'logo'); // `--base` insists on press downloads, too
+  mkdirSync(join(SITE, 'play', 'assets'), { recursive: true });
+  for (const n of names) writeFileSync(join(SITE, 'play', 'assets', n), body(n));
+}
+const assets = (remote) => files(remote).filter((f) => f.startsWith('play/assets/')).map((f) => f.slice('play/assets/'.length)).sort();
+const manifest = (remote) => JSON.parse(show(remote, MANIFEST));
+const blob = (remote, name) => git(['rev-parse', `gh-pages:play/assets/${name}`], remote);
+function publish(remote, names) {
+  if (names) syncGame(names);
+  const r = deploy(remote);
+  assert.equal(r.code, 0, r.out);
+  return r;
+}
+// A checkout of the live gh-pages branch, as .github/workflows/videos.yml makes it.
+function liveCopy(remote, name) {
+  const dir = join(ROOT, name);
+  git(['clone', '-q', '-c', 'core.autocrlf=false', '--branch', 'gh-pages', remote, dir]);
+  return dir;
+}
+// `--base`: the site folder has no play/, so it is taken from the given checkout.
+function redeployFrom(remote, base) {
+  rmSync(join(SITE, 'play'), { recursive: true, force: true });
+  return deploy(remote, ['--push', '--base', base]);
+}
+// Change the live tree by hand, keeping a source line the ancestry guard accepts.
+function tamper(remote, name, change) {
+  const dir = liveCopy(remote, name);
+  change(dir);
+  git(['add', '-A'], dir);
+  git(['commit', '-q', '-m', `by hand\n\nSource: main@${head()}.`], dir);
+  git(['push', '-q', 'origin', 'gh-pages'], dir);
+}
+
+test('assets: the previous build\'s chunks stay published, byte for byte, when a new game build goes out', () => {
+  const remote = bare('keep', NO_FORCE_HOOK);
+  publish(remote, [A, SHARED]);
+  const before = blob(remote, A);
+  const r = publish(remote, [B, SHARED]);
+  assert.deepEqual(assets(remote), [A, B, SHARED].sort());
+  assert.equal(blob(remote, A), before);
+  assert.deepEqual(manifest(remote), { current: [B, SHARED].sort(), carried: [A] });
+  assert.match(r.out, /kept 1 asset file\(s\) of the previous game build/);
+});
+
+test('assets: exactly one generation back, so the folder cannot grow without limit', () => {
+  const remote = bare('onegen', NO_FORCE_HOOK);
+  publish(remote, [A]);
+  publish(remote, [B]);
+  publish(remote, [C]);
+  assert.deepEqual(assets(remote), [B, C].sort());
+  assert.deepEqual(manifest(remote), { current: [C], carried: [B] });
+});
+
+test('assets: the same build published again keeps the carried files and makes no commit', () => {
+  const remote = bare('samebuild', NO_FORCE_HOOK);
+  publish(remote, [A]);
+  publish(remote, [B]);
+  const before = tip(remote);
+  const r = publish(remote, [B]);
+  assert.match(r.out, /nothing to publish/);
+  assert.equal(tip(remote), before);
+  assert.deepEqual(assets(remote), [A, B].sort());
+});
+
+test('assets: a --base redeploy of the live site (daily videos job) keeps the carried files and the manifest', () => {
+  const remote = bare('basejob', NO_FORCE_HOOK);
+  publish(remote, [A]);
+  publish(remote, [B]);
+  const before = tip(remote);
+  const live = liveCopy(remote, 'basejob-live');
+  const r = redeployFrom(remote, live);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /nothing to publish/);
+  assert.equal(tip(remote), before);
+  assert.deepEqual(manifest(remote), { current: [B], carried: [A] });
+});
+
+test('assets: a rollback with --base keeps the live build\'s chunks and drops what the old copy had carried', () => {
+  const remote = bare('rollback', NO_FORCE_HOOK);
+  publish(remote, [A]);
+  publish(remote, [B]);
+  const older = liveCopy(remote, 'rollback-older');
+  publish(remote, [C]);
+  const r = redeployFrom(remote, older);
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(assets(remote), [B, C].sort());
+  assert.deepEqual(manifest(remote), { current: [B], carried: [C] });
+});
+
+test('assets: a live site without a manifest (the first run) has its chunks carried', () => {
+  const remote = bare('bootstrap', NO_FORCE_HOOK);
+  publish(remote, [A]);
+  tamper(remote, 'bootstrap-hand', (dir) => rmSync(join(dir, MANIFEST), { force: true }));
+  publish(remote, [B]);
+  assert.deepEqual(assets(remote), [A, B].sort());
+  assert.deepEqual(manifest(remote), { current: [B], carried: [A] });
+});
+
+test('assets: only hashed file names that really are in play/assets/ are restored from the live manifest', () => {
+  const remote = bare('hostile', NO_FORCE_HOOK);
+  publish(remote, [A]);
+  tamper(remote, 'hostile-hand', (dir) => {
+    put(join(dir, 'play', 'old-page.html'), 'old');
+    put(join(dir, 'play', 'assets', 'plain.js'), 'no hash');
+    put(join(dir, 'play', 'assets', 'sub', 'deep-DDDDdddd.js'), 'deep');
+    put(join(dir, 'play', 'stray-EEEEeeee.js'), 'outside assets');
+    const current = [A, '../old-page.html', '../stray-EEEEeeee.js', 'plain.js', 'sub/deep-DDDDdddd.js', 'gone-FFFFffff.js', 7, null];
+    writeFileSync(join(dir, MANIFEST), JSON.stringify({ current, carried: [] }));
+  });
+  publish(remote, [B]);
+  assert.deepEqual(assets(remote), [A, B].sort());
+  assert.ok(!files(remote).includes('play/old-page.html'));
+  assert.ok(!files(remote).includes('play/stray-EEEEeeee.js'));
+  assert.deepEqual(manifest(remote), { current: [B], carried: [A] });
+});
+
+test('assets: an unreadable live manifest warns, carries nothing and still publishes', () => {
+  for (const [i, text] of ['{nope', '[]', '{"current":"x","carried":[]}', 'null'].entries()) {
+    const remote = bare(`corrupt${i}`, NO_FORCE_HOOK);
+    publish(remote, [A]);
+    tamper(remote, `corrupt${i}-hand`, (dir) => writeFileSync(join(dir, MANIFEST), text));
+    const r = publish(remote, [B]);
+    assert.match(r.out, /warning: play\/assets-manifest\.json on the live site is unreadable; no previous asset files are kept this time/, text);
+    assert.deepEqual(assets(remote), [B], text);
+    assert.deepEqual(manifest(remote), { current: [B], carried: [] }, text);
+  }
+});
+
+test('assets: a --base redeploy over an unreadable manifest does not record two builds as one', () => {
+  const remote = bare('corruptbase', NO_FORCE_HOOK);
+  publish(remote, [A]);
+  publish(remote, [B]);
+  tamper(remote, 'corruptbase-hand', (dir) => writeFileSync(join(dir, MANIFEST), '{nope'));
+  const before = tip(remote);
+  const r = redeployFrom(remote, liveCopy(remote, 'corruptbase-live'));
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /nothing to publish/);
+  assert.equal(tip(remote), before);
+  publish(remote, [C]);
+  assert.deepEqual(assets(remote), [C]);
+  assert.deepEqual(manifest(remote), { current: [C], carried: [] });
+});
+
+test('assets: a rollback with --base over an unreadable live manifest leaves no file that neither list names', () => {
+  const remote = bare('corruptrollback', NO_FORCE_HOOK);
+  publish(remote, [A]);
+  publish(remote, [B]);
+  const older = liveCopy(remote, 'corruptrollback-older'); // B, carrying A
+  publish(remote, [C]);
+  tamper(remote, 'corruptrollback-hand', (dir) => writeFileSync(join(dir, MANIFEST), '{nope'));
+  const r = redeployFrom(remote, older);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /no previous asset files are kept this time/);
+  assert.deepEqual(assets(remote), [B]);
+  assert.deepEqual(manifest(remote), { current: [B], carried: [] });
 });
 
 let failed = 0;
