@@ -129,6 +129,9 @@ export function mountPianoMode({ el, sound, mixer, doc = document, storage = def
 
   function setMode(id, { save = true } = {}) {
     if (!isMode(id) || (snow && id === 'rain')) return false;
+    // (a new mode sets its own Rain level: the level the snow took away is no longer the visitor's, even if this mode is
+    // left and chosen again before the snow ends; Codex review of greenfieldstudio.org#48)
+    if (id !== mode) rainBefore = null;
     mode = id;
     buttons.forEach((b, i) => mark(b, MODES[i].id === id));
     note.textContent = noteFor(id, snow);
