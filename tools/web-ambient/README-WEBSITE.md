@@ -163,3 +163,24 @@ From web-ambient branch `claude/wr1913-study-sleep` (PR https://github.com/Green
 - The sleep timer is Off on every visit (owner, Dec 3; the choice is not stored); 30, 45 and 60 min are one tap away. With Off
   no timer ends the sound and the sleep screen never comes by itself.
 - Not fixed here: the owner's report (Dec 3) that the piano stops on a locked Android phone. Cause not reproduced.
+
+# Candlelit Study look and timer words, 2026-12-05 (WR-1860 to WR-1867, WR-1936)
+
+From web-ambient PRs https://github.com/GreenfieldStudio/web-ambient/pull/13, /pull/14 and /pull/15 (not merged there yet), no new
+package.
+
+- By three-way merge (web-ambient 9d1ee5d to ada8074): `candlelit-study/candle.js`, `scene.js` and `rain-window/drops.js` (the study
+  imports it; the Rain Window page runs it too). Where both sides had reworded a comment, the web-ambient text was taken.
+- `candlelit-study/night.js`: only the two timer lines of /pull/15. The fade re-lay changes of web-ambient#10 in this file are not
+  on the website yet: website PR 41 changes `shared/audio.js` only (the resume hang), not `night.js`. (Dec 5 state. Since
+  then the re-lay is on the website, website PR 43: `night.js` here has it, do not port it a second time.)
+- Changed here only, to port back to web-ambient before the next take-in: one comment line in `candlelit-study/candle.js` (WR-1860).
+- Weight at load, `tools/audit.mjs` (Dec 5): study 296 KB desktop, 297 KB phone, of 300.
+- `still-wide.webp`, `still-tall.webp` and `share.jpg` still show the Dec 3 look. (Dec 5 state; replaced on Dec 10, see below.)
+
+# Candlelit Study pictures, 2026-12-10 (WR-2283)
+
+- `still-wide.webp`, `still-tall.webp` and `share.jpg` are new captures of this branch's page (GPU Chrome, stage over the whole
+  viewport at 1600x630, 360x485 dpr 2 and 1920x1008, `?holdscale=1&t0=600`), scaled to 800x315, 360x485 and 1200x630.
+- Weight at `load`, counted as `tools/audit.mjs` counts, five runs each with `main` merged in: desktop 298.0 to 299.2 KB,
+  phone 299.2 KB (`links.json` counted in the higher numbers), of 300. The two stills are smaller than before to stay under.
