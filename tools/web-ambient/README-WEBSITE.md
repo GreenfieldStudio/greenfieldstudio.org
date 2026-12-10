@@ -172,7 +172,8 @@ package.
 - By three-way merge (web-ambient 9d1ee5d to ada8074): `candlelit-study/candle.js`, `scene.js` and `rain-window/drops.js` (the study
   imports it; the Rain Window page runs it too). Where both sides had reworded a comment, the web-ambient text was taken.
 - `candlelit-study/night.js`: only the two timer lines of /pull/15. The fade re-lay changes of web-ambient#10 in this file are not
-  on the website yet: website PR 41 changes `shared/audio.js` only (the resume hang), not `night.js`.
+  on the website yet: website PR 41 changes `shared/audio.js` only (the resume hang), not `night.js`. (Dec 5 state. Since
+  then the re-lay is on the website, website PR 43: `night.js` here has it, do not port it a second time.)
 - Changed here only, to port back to web-ambient before the next take-in: one comment line in `candlelit-study/candle.js` (WR-1860).
 - Weight at load, `tools/audit.mjs` (Dec 5): study 296 KB desktop, 297 KB phone, of 300.
 - `still-wide.webp`, `still-tall.webp` and `share.jpg` still show the Dec 3 look.
