@@ -121,7 +121,9 @@ test('Sound on before modes.js has loaded starts in the mode modes.js would pick
   for (const search of ['', '?sound=piano', '?sound=rain', '?sound=junk', '?x=1', '?sound=carols', '?christmas=1', '?christmas=1&sound=rain']) {
     for (const stored of [null, 'rain', 'piano', 'junk', 'carols']) {
       const { heard } = earlyMode({ search, stored });
-      const mode = pickMode(search, { getItem: () => stored }, /christmas=1/.test(search) ? 'carols' : 'rain');
+      // A Christmas link never starts on rain (the snow moves rain to the carols, modes.js setSnow).
+      const xmas = /christmas=1/.test(search), picked = pickMode(search, { getItem: () => stored }, xmas ? 'carols' : 'rain');
+      const mode = xmas && picked === 'rain' ? 'carols' : picked;
       assert.deepEqual(heard, mode === 'piano' ? PIANO : mode === 'carols' ? { ...PIANO, carols: 1 } : RAIN, `${search} ${stored}`);
     }
   }

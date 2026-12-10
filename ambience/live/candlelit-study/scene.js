@@ -23,12 +23,13 @@ const sound = mountSound({ el: document.getElementById('sound'), worklet: 'sound
 mountControls({ stage: document.getElementById('stage'), sound });
 const mixer = mountMixer({ el: document.getElementById('sound'), sound, key: 'wa-mix-candlelit-study',
   layers: [{ id: 'rain', label: 'Rain' }, { id: 'wind', label: 'Wind', def: 0.5 }] });
-// WR-2282: sky.snow (Christmas scene, modes.js): no rain or lightning outside. The piano or carols choice holds before
-// modes.js has loaded; nothing it moves is stored.
-const XMAS_LINK = /[?&]christmas=1(&|$)/.test(location.search), sky = { snow: XMAS_LINK }, P = /^(piano|carols|rain)$/;
+// WR-2282: sky.snow (set by modes.js once the snow is drawn): no rain or lightning outside. The piano or carols choice
+// holds before modes.js has loaded (no rain sound on a Christmas link); nothing it moves is stored.
+const XMAS_LINK = /[?&]christmas=1(&|$)/.test(location.search), sky = { snow: false }, P = /^(piano|carols|rain)$/;
 let early = '', s;
 try { s = localStorage.getItem('wa-mode-candlelit-study'); } catch {}
-try { const q = new URLSearchParams(location.search).get('sound'); early = P.test(q) ? q : P.test(s) ? s : XMAS_LINK ? 'carols' : ''; } catch {}
+try { const q = new URLSearchParams(location.search).get('sound'); early = P.test(q) ? q : P.test(s) ? s : ''; } catch {}
+if (XMAS_LINK && !/^(piano|carols)$/.test(early)) early = 'carols';
 if (early === 'rain') early = '';
 const preset = (on, m) => { mixer.keep(!on); for (const k of ['rain', 'wind']) mixer.set(k, m[k], { save: false }); sound.setMix?.({ room: +!on, piano: +on, ...early === 'carols' && { carols: +on } }); };
 if (early) preset(true, { rain: 0, wind: 0 });

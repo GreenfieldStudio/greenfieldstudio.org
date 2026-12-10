@@ -127,6 +127,57 @@ test('a Christmas layer that cannot load leaves the plain study, and a later cli
   assert.equal(tries, 2);
 });
 
+test('review round 1: the rain stops only once the snow layer is there; a failed load writes christmas=0 into the address', async () => {
+  let release;
+  const p = page('', { mount: () => new Promise((r) => { release = r; }) });
+  p.scenes.buttons[1].click();
+  await settle();
+  assert.equal(p.sky.snow, false, 'no empty window while christmas.js loads');
+  release({ show: () => {} });
+  await settle();
+  assert.equal(p.sky.snow, true);
+  const urls = []; // page()'s fake history drops writes: a row of its own with a spy
+  const card = el(), sky = { snow: false };
+  globalThis.location = { href: 'https://example.test/ambience/live/candlelit-study/' };
+  try {
+    const s = mountScenes({ el: card, sky, modes: null, doc: { createElement: el, getElementById: () => el() }, search: '',
+      history: { replaceState: (_, __, u) => urls.push(String(u)) }, mount: () => Promise.reject(new Error('offline')) });
+    s.buttons[1].click();
+    await settle(); await settle();
+    assert.match(urls.at(-1), /christmas=0/);
+  } finally { delete globalThis.location; }
+});
+
+test('review round 1: pressing the carols the snow chose makes them the visitor\'s own, so Study keeps them', async () => {
+  const p = page('?sound=rain');
+  p.scenes.buttons[1].click();
+  await settle();
+  assert.equal(p.modes.mode(), 'carols');
+  p.modes.buttons[2].click();
+  p.scenes.buttons[0].click();
+  await settle();
+  assert.equal(p.modes.mode(), 'carols');
+});
+
+test('review round 1: show(false) really hides the Christmas canvases (ui.css display: block beats [hidden])', async () => {
+  const made = [], stub = () => new Proxy({}, { get: (t, k) => (k in t ? t[k] : () => stub()), set: (t, k, v) => { t[k] = v; return true; } });
+  const canvas = () => { const c = { style: {}, setAttribute() {}, getContext: () => stub() }; made.push(c); return c; };
+  const g = globalThis, keep = { document: g.document, window: g.window, ResizeObserver: g.ResizeObserver, requestAnimationFrame: g.requestAnimationFrame, cancelAnimationFrame: g.cancelAnimationFrame };
+  Object.assign(g, { document: { createElement: canvas }, window: { matchMedia: () => ({ matches: true }), devicePixelRatio: 1 },
+    ResizeObserver: class { observe() {} }, requestAnimationFrame: () => 1, cancelAnimationFrame: () => {} });
+  try {
+    const { mountChristmas } = await import(STUDY + 'christmas.js');
+    const layer = mountChristmas({ clientWidth: 0, clientHeight: 0, insertAdjacentElement() {} });
+    const shown = made.filter((c) => c.id === 'christmas' || c.id === 'christmas-snow');
+    assert.equal(shown.length, 2);
+    assert.ok(shown.every((c) => c.style.display === 'none'), 'hidden at mount');
+    layer.show(true);
+    assert.ok(shown.every((c) => c.style.display === ''));
+    layer.show(false);
+    assert.ok(shown.every((c) => c.style.display === 'none'), 'hidden again on Study');
+  } finally { Object.assign(g, keep); }
+});
+
 test('Christmas-only code is not in the page load: no static import of christmas.js, snow.js or carols.js on the page', () => {
   const html = read('index.html'), scene = read('scene.js'), modes = read('modes.js');
   for (const f of ['christmas.js', 'snow.js', 'carols.js']) assert.ok(!html.includes(f), `index.html names ${f}`);
@@ -142,7 +193,7 @@ test('while it snows the scene draws no rain streaks, no drops on the glass and 
   assert.match(src, /!sky\.snow && !debugOff\.has\('nodrops'\)/);
   assert.match(src, /pBg\.loc\('uDry'\), sky\.snow \? 1 : 0/);
   assert.match(src, /\* \(1\.0 - uDry\)/);
-  assert.match(src, /sky = \{ snow: XMAS_LINK \}/);
+  assert.match(src, /sky = \{ snow: false \}/);
   assert.match(src, /\.catch\(\(\) => \{\r?\n  sky\.snow = false;/);
 });
 

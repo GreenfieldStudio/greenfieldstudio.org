@@ -198,7 +198,8 @@ export function mountChristmas(scene = document.getElementById('scene')) {
   new ResizeObserver(size).observe(scene);
   const show = (yes) => {
     on = yes;
-    falls.hidden = top.hidden = !yes;
+    // style.display, not `hidden`: ui.css sets .wa-stage canvas { display: block }, which wins over [hidden].
+    falls.style.display = top.style.display = yes ? '' : 'none';
     cancelAnimationFrame(raf); lastSnow = 0;
     if (!yes) return;
     size();

@@ -88,7 +88,8 @@ export function mountPianoMode({ el, sound, mixer, doc = document, storage = def
     const b = doc.createElement('button');
     b.type = 'button'; b.className = 'wa-btn'; b.textContent = m.label;
     b.setAttribute('aria-pressed', 'false');
-    b.addEventListener('click', () => { if (m.id !== mode && setMode(m.id)) forced = false; }); // the pressed button keeps the visitor's levels
+    // The pressed button keeps the visitor's levels; any press is the visitor's own choice, so the snow no longer owns the mode.
+    b.addEventListener('click', () => { forced = false; if (m.id !== mode) setMode(m.id); });
     group.appendChild(b);
     return b;
   });
@@ -191,15 +192,16 @@ export function mountScenes({ el, sky, modes = null, doc = document, search = gl
   function set(xmas, byClick) {
     now = xmas;
     buttons.forEach((b, i) => mark(b, !!i === xmas));
-    sky.snow = xmas;
     if (modes && modes.setSnow) modes.setSnow(xmas);
     if (plain) scene.setAttribute('aria-label', xmas ? SNOW_LABEL : plain);
+    // The rain outside stops only once the snow layer is there (no empty window while christmas.js loads or hangs).
+    if (!xmas) sky.snow = false;
     if (xmas && !layer) {
-      // A layer that cannot load leaves the plain study (rain, no empty window), and the next click tries again.
+      // A layer that cannot load leaves the plain study (rain, address back to christmas=0); the next click tries again.
       const p = layer = Promise.resolve().then(() => mount(scene)).catch(() => null);
-      p.then((l) => { if (!l && layer === p) { layer = null; if (now) set(false, false); } });
+      p.then((l) => { if (!l && layer === p) { layer = null; if (now) set(false, true); } });
     }
-    if (layer) layer.then((l) => { if (l) l.show(now); });
+    if (layer) layer.then((l) => { if (l) { l.show(now); sky.snow = now; } });
     if (!byClick) return;
     try { // keep the choice in the address, so a reload keeps it
       const url = new URL(globalThis.location.href); url.searchParams.set('christmas', xmas ? '1' : '0'); history.replaceState(null, '', url);
