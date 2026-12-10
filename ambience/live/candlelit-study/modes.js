@@ -70,9 +70,11 @@ export function mountPianoMode({ el, sound, mixer, doc = document, storage = def
   const slider = doc.createElement('input');
   slider.type = 'range'; slider.min = '0'; slider.max = '100'; slider.step = '1';
   const showPiano = (v) => { slider.value = String(Math.round(v * 100)); slider.setAttribute('aria-valuetext', `${slider.value} %`); };
+  let level = MODE_MIX.piano.piano; // the piano mode's level as the visitor left it, for this visit
   slider.addEventListener('input', () => {
     const v = Math.min(100, Math.max(0, Number(slider.value) || 0));
     slider.setAttribute('aria-valuetext', `${v} %`);
+    if (mode === 'piano') level = v / 100;
     if (sound && sound.setMix) sound.setMix({ piano: v / 100 });
   });
   label.appendChild(slider);
@@ -85,8 +87,9 @@ export function mountPianoMode({ el, sound, mixer, doc = document, storage = def
     const rain = id === 'rain' && own ? own.rain : m.rain, wind = id === 'rain' && own ? own.wind : m.wind;
     if (mixer && mixer.keep) mixer.keep(id === 'rain');
     if (mixer && mixer.set) { mixer.set('rain', rain, { save: false }); mixer.set('wind', wind, { save: false }); }
-    showPiano(m.piano);
-    if (sound && sound.setMix) sound.setMix({ rain, wind, room: m.room, piano: m.piano });
+    const piano = id === 'piano' ? level : m.piano;
+    showPiano(piano);
+    if (sound && sound.setMix) sound.setMix({ rain, wind, room: m.room, piano });
   }
 
   function setMode(id, { save = true } = {}) {

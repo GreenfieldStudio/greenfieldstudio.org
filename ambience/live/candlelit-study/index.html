@@ -20,15 +20,14 @@
 <style>
   .wa-stage { height: 70vh; min-height: 240px; }
   main { padding: var(--gutter); }
-  /* WR-1893: never a blank stage. The static cover stands until scene.js runs; then core.js's own cover says the same while it
-     is empty and alone (a failure message or the Start button replaces the words). */
+  /* Never a blank stage: an empty cover that stands alone says this. */
   .wa-poster-msg:empty:only-child { display: block; }
   .wa-poster-msg:empty:only-child::before { content: "A still from the scene while the live picture is built."; }
-  /* WR-1895: a still from the scene stands under the cover from the first paint (tall panes get their own), words at its foot,
-     above the stage's own Pause and Fullscreen buttons. */
+  /* A still under the cover from the first paint; words at its foot, above the stage's buttons. */
   .wa-poster { justify-content: flex-end; padding-bottom: 68px; background-image: url(still-wide.webp); }
   @media (max-aspect-ratio: 7/10) { .wa-poster { background-image: url(still-tall.webp); } }
   .wa-poster-msg { background: rgba(14, 11, 8, .78); border-radius: 8px; padding: 6px 12px; }
+  @media (forced-colors: active) { .wa-sound [aria-pressed=true] { border-width: 4px; } }
 </style>
 <noscript><style>#first { display: none; }</style></noscript>
 </head>
