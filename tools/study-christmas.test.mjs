@@ -194,6 +194,28 @@ test('review round 2: changing scene keeps the Wind level under the piano, and g
   assert.equal(calls.at(-1).rain, 0.6);
 });
 
+test('Codex on #48: a sound changed away and back during the snow does not bring back the Rain level from before it', async () => {
+  const card = el(), mixer = fakeMixer(), sky = { snow: false }, doc = { createElement: el, getElementById: () => el() };
+  card.appendChild(mixer.box);
+  const modes = mountPianoMode({ el: card, sound: { setMix() {} }, mixer, doc, storage: null, search: '?sound=piano' });
+  const scenes = mountScenes({ el: card, sky, modes, doc, search: '', history: { replaceState() {} }, mount: () => ({ show() {} }) });
+  mixer.levels.rain = 0.6; // the visitor's Rain under the piano
+  scenes.buttons[1].click();
+  await settle();
+  const carols = modes.buttons.findIndex((b) => b.textContent === undefined ? false : /carol/i.test(b.textContent));
+  const piano = modes.buttons.findIndex((b) => b.textContent === undefined ? false : /piano/i.test(b.textContent));
+  modes.buttons[carols >= 0 ? carols : 2].click();
+  assert.equal(modes.mode(), 'carols');
+  modes.buttons[piano >= 0 ? piano : 1].click();
+  assert.equal(modes.mode(), 'piano');
+  const chosen = mixer.levels.rain; // the Rain level choosing the piano again sets
+  scenes.buttons[0].click();
+  await settle();
+  assert.equal(modes.mode(), 'piano');
+  assert.equal(mixer.levels.rain, chosen, 'the Study keeps the level the piano set, not the 0.6 from before the snow');
+  assert.notEqual(mixer.levels.rain, 0.6);
+});
+
 test('review round 2: the card names no rain, so it is true in the snow too (a text change: no added page weight)', () => {
   const card = 'A candle burning on a desk by a window at night,';
   const links = JSON.parse(readFileSync(new URL('../ambience/live/links.json', import.meta.url), 'utf8'));
