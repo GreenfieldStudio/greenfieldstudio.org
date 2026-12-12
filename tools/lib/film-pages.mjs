@@ -130,9 +130,20 @@ export function softenTitle(title) {
   return LOOP_WORDS.test(out) ? '' : out;
 }
 
-/** The first line of the description (the hub's structured data), with the same rule. */
+/**
+ * A page keeps the description's sentences but not its links or credit lists, so a sentence that points at them
+ * ("linked below", "credits are at the end of this description") is dropped whole. A film whose description has a
+ * "Credits" heading gets a link to that description instead.
+ */
+const POINTS_ELSEWHERE = /\b(?:link(?:s|ed)?|listed|credits)\b[^.!?]{0,30}\bbelow\b|\bbelow\b[^.!?]{0,30}\blink(?:s|ed)?\b|\b(?:this|the)\s+(?:video\s+)?description\b/i;
+// a sentence may end inside a bracket or a quote: "(links below.) The fire crackles." is two sentences
+export const noPointers = (t) => (POINTS_ELSEWHERE.test(t) ? t.split(/(?<=[.!?][)\]"'”’]*)\s+/).filter((x) => !POINTS_ELSEWHERE.test(x)).join(' ') : t);
+// "Credits", "Model credits:", "Credits (CC BY 4.0):" on a line of its own
+const hasCredits = (f) => /^[ \t]*(?:\p{L}+[ \t]+)?credits(?:[ \t]*\([^)\n]*\))?[ \t]*:?[ \t\r]*$/imu.test(f.description || '');
+
+/** The first line of the description (the hub's structured data), with the same rules. */
 export const firstLine = (f, soften) => {
-  const l = (f.description || f.title).split('\n')[0];
+  const l = noPointers((f.description || f.title).split('\n')[0]) || displayTitle(f);
   return soften && LOOP_WORDS.test(l) ? softenLoops(l) || softenTitle(f.title) || displayTitle(f) : l;
 };
 
@@ -169,9 +180,10 @@ export function parseDescription(f, soften = false) {
     const out = [];
     let list = null;
     for (const l of lines) {
-      if (/^[-•]\s+/.test(l)) { const item = noHealth(l.replace(/^[-•]\s+/, '')); if (item) (list ||= []).push(item); continue; }
+      if (/^[-•]\s+/.test(l)) { const item = noPointers(noHealth(l.replace(/^[-•]\s+/, ''))); if (item) (list ||= []).push(item); continue; }
       if (list) { out.push({ ul: list }); list = null; }
-      out.push({ p: l });
+      const p = noPointers(l);
+      if (p) out.push({ p });
     }
     if (list) out.push({ ul: list });
     body.push(...out);
@@ -179,7 +191,7 @@ export function parseDescription(f, soften = false) {
   const first = blocks[0] || f.title;
   // chapters need to start at 0:00 and be at least three, or YouTube itself would not show them
   const ok = chapters.length >= 3 && chapters[0].s === 0 ? chapters : [];
-  return { summary: first.replace(/\n+/g, ' '), body, chapters: ok };
+  return { summary: noPointers(first.replace(/\n+/g, ' ')) || displayTitle(f), body, chapters: ok };
 }
 
 const clip = (s, n) => (s.length <= n ? s : s.slice(0, n - 1).replace(/\s+\S*$/, '') + '…');
@@ -365,7 +377,8 @@ ${head({ title, desc, url, ogImage: `${SITE_URL}/assets/media/ambience/films/${f
         <div class="prose">
           <p class="fig"><span>fig. 01</span> <b>about this film</b></p>
           <h2 class="h2" id="about-title">What you'll see and hear</h2>
-          ${bodyHtml}
+          ${bodyHtml}${hasCredits(f) ? `
+          <p>Credits for this film are in <a href="${watch}" rel="noopener">its description on YouTube</a>.</p>` : ''}
           <p><a class="link-arrow" href="../">All Greenfield Ambience films</a></p>${world ? `
           <p><a class="link-arrow" href="${world.href}">${esc(world.text)}</a></p>` : ''}
         </div>

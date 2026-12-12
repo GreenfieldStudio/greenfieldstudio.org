@@ -73,7 +73,7 @@ function watchStrip(p) {
   return `<div class="watch-strip">
         <div>
           <p class="footer-h">greenfield ambience · on youtube</p>
-          <p class="watch-strip-text">Long, calm films of real-time 3D worlds, with no music. New ones come out on YouTube.</p>
+          <p class="watch-strip-text">Long, calm films of real-time 3D worlds. New ones come out on YouTube.</p>
         </div>
         <div class="btn-row">
           <a class="btn" href="${YT_AMBIENCE}?sub_confirmation=1" rel="noopener">Subscribe on YouTube</a>
