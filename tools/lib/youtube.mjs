@@ -237,6 +237,63 @@ export async function lengthSeconds(id) {
   } catch (_) { return null; }
 }
 
+// YouTube's limits: 100 characters for a title, 5000 for a description, no angle brackets in either.
+const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f<>]/;
+const plausible = (s, max) => typeof s === 'string' && !!s.trim() && [...s].length <= max && !CONTROL.test(s);
+const plausibleTitle = (s) => plausible(s, 100) && !/[\n\r\t]/.test(s);
+
+/** The `videoDetails` object embedded in a watch page, only if it is about `id`; null otherwise. */
+function videoDetails(page, id) {
+  for (const m of page.matchAll(/"videoDetails":(?=\{)/g)) {
+    // walk to the matching brace, stepping over strings (they may hold braces)
+    const token = /"(?:[^"\\]|\\.)*"|[{}]/g;
+    const start = token.lastIndex = m.index + m[0].length;
+    let depth = 0, t;
+    while ((t = token.exec(page))) {
+      if (t[0] === '{') depth++;
+      else if (t[0] === '}' && --depth === 0) {
+        try {
+          const d = JSON.parse(page.slice(start, token.lastIndex));
+          if (d.videoId === id) return d;
+        } catch (_) { /* cut off or not JSON: try the next one */ }
+        break;
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * A listed film's current title and description, for films the feed no longer reaches. Public data, no key:
+ * the watch page carries both; oEmbed (which answers cloud runners more reliably) carries the title only.
+ * Each is returned only when it is plausible and belongs to this video and this channel, so the result may
+ * hold both, one, or neither ({}): the caller keeps its stored value for whatever is missing.
+ * `channel` is { id, url }. `io` is for tests: { fetch }.
+ */
+export async function filmMeta(id, channel, io = {}) {
+  const get = io.fetch || fetch;
+  const read = async (url) => {
+    try {
+      const r = await get(url, { headers: UA, signal: AbortSignal.timeout(20000) });
+      return r.ok ? await r.text() : '';
+    } catch (_) { return ''; }
+  };
+  const watch = `https://www.youtube.com/watch?v=${id}`;
+  const out = {};
+  const d = videoDetails(await read(watch), id);
+  if (d && d.channelId === channel.id && !d.isPrivate) {
+    if (plausibleTitle(d.title)) out.title = d.title;
+    if (plausible(d.shortDescription, 5000)) out.description = d.shortDescription.replace(/\r\n?/g, '\n');
+  }
+  if (!out.title) {
+    try {
+      const o = JSON.parse(await read(`https://www.youtube.com/oembed?url=${encodeURIComponent(watch)}&format=json`));
+      if (o.author_url === channel.url && plausibleTitle(o.title)) out.title = o.title;
+    } catch (_) { /* no answer, or not JSON */ }
+  }
+  return out;
+}
+
 export const clock = (s) => {
   if (!s) return '';
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;

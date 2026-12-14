@@ -53,7 +53,10 @@ Every number in a post should come from a real tool run or a measurement in the 
 thumbnail, records the film in `assets/media/ambience/films/films.json` and rewrites the list on
 `/ambience/`. Unlisted, private or still-processing uploads aren't in the feed, so they stay off the
 site by themselves; a film that is no longer in the feed is removed only if YouTube (oEmbed) says it
-is private or deleted, because the feed reaches back just ~15 videos; with no public film the page shows a "coming soon" card. A film plays in
+is private or deleted, because the feed reaches back just ~15 videos. A listed film outside the feed also has
+its title and description re-read every run, from its public watch page (title only from oEmbed if the page
+can't be read); anything unreadable or implausible keeps the stored text, with a `::warning::` line, and the
+slug never changes. With no public film the page shows a "coming soon" card. A film plays in
 YouTube's privacy-enhanced player (youtube-nocookie.com) inside a dialog, created only on click.
 Each card's length, "4K" and frame rate are read from the film's own description, so a spec is never
 shown that the video doesn't state.

@@ -19,7 +19,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { strictOptions } from './lib/args.mjs';
-import { readFeed, dropDuplicateEntries, FeedUnavailableError, feedOutage, refreshThumbSafe, thumbSkipSummary, lengthSeconds, isGone, pruneThumbs, esc, clock, matchEol } from './lib/youtube.mjs';
+import { readFeed, dropDuplicateEntries, FeedUnavailableError, feedOutage, refreshThumbSafe, thumbSkipSummary, lengthSeconds, isGone, filmMeta, pruneThumbs, esc, clock, matchEol } from './lib/youtube.mjs';
 import { displayTitle, ensureSlugs, secondsOf, syncFilmPages, gateCfg, passIdsNear, softenTitle, firstLine, ownText, LOOP_WORDS, HEALTH_WORDS } from './lib/film-pages.mjs';
 import { spawnSync } from 'node:child_process';
 import { signupSection, privacyBlock, privacyDate } from './signup.mjs';
@@ -80,9 +80,21 @@ if (!OFFLINE) {
   thumbSkipSummary(skippedThumbs, thumbsTried); // every film failing is a systemic fault (ffmpeg, CDN): fail loudly, nothing written
   // The feed only reaches back ~15 videos, so a film missing from it is not necessarily gone. Ask
   // YouTube about each one before it leaves the site (made private or deleted); otherwise it stays.
+  // A film that stays is re-read too, so a retitle reaches the site; its slug (its address) never changes.
+  const unread = [];
   for (const k of db.films.filter((k) => !entries.some((f) => f.id === k.id))) {
-    if (await isGone(k.id)) { console.log(`sync-ambience: ${k.id} is no longer public; removing it`); db.films = db.films.filter((x) => x.id !== k.id); }
+    if (await isGone(k.id)) { console.log(`sync-ambience: ${k.id} is no longer public; removing it`); db.films = db.films.filter((x) => x.id !== k.id); continue; }
+    const meta = await filmMeta(k.id, { id: CHANNEL_ID, url: CHANNEL });
+    for (const key of ['title', 'description']) {
+      // whitespace at the ends differs between the feed and the watch page: not a change
+      if (meta[key] === undefined || meta[key].trim() === String(k[key] || '').trim()) continue;
+      k[key] = meta[key];
+      console.log(`sync-ambience: new ${key} for ${k.id}`);
+    }
+    if (meta.title === undefined || meta.description === undefined) unread.push(k.id);
   }
+  // cloud runners are sometimes refused the watch page: say so, or stale text looks like a clean run
+  if (unread.length) console.log(`::warning::sync-ambience: could not read the title or description of ${unread.length} film(s) outside the feed; kept the stored text: ${unread.join(', ')}`);
   pruneThumbs(DIR, [...db.films.map((f) => f.id), 'coming-reef']); // coming-reef-*.webp is the no-film placeholder
   ensureSlugs(db); // a film the feed just brought in has no slug yet: without this its card links to "undefined/"
   db.films.sort((a, b) => (a.published < b.published ? 1 : a.published > b.published ? -1 : 0));
