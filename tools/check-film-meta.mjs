@@ -63,7 +63,7 @@ test('without the watch page the title comes from oEmbed, from our channel only'
 function sync(mode) {
   const root = mkdtempSync(join(tmpdir(), 'check-film-meta-'));
   try {
-    cpSync(SITE, root, { recursive: true, filter: (p) => !/[\\/](\.git|play|node_modules|press[\\/]files)$/.test(p) });
+    cpSync(SITE, root, { recursive: true, filter: (p) => !/[\\/](\.git|\.deploy|\.live|\.audit|\.claude|play|node_modules|press[\\/]files)$/.test(p) });
     const db = join(root, 'assets', 'media', 'ambience', 'films', 'films.json');
     const films = JSON.parse(readFileSync(db, 'utf8')).films;
     const [feed, old] = [films[0], films[1]];
@@ -101,4 +101,10 @@ test('sync-ambience keeps the stored text when the fetch fails, and says so', ()
   assert.equal(film.title, 'Old Title, 3 Hours');
   assert.equal(film.description, 'Old description.');
   assert.match(out, /::warning::sync-ambience: could not read .* 1 film\(s\).*AAAAAAAAAAA/);
+});
+
+test('a film the feed names but the duplicate filter refuses is not re-read', () => {
+  const { film, out } = sync('dup');
+  assert.equal(film.title, 'Old Title, 3 Hours');
+  assert.doesNotMatch(out, /new title/);
 });

@@ -47,7 +47,9 @@ if (!OFFLINE) {
   // A Short on this channel is not a film: this list is the long-form ones.
   // An empty feed is far more likely a bad response than every film having been removed. An unreadable or
   // empty feed ends the run here (exit 75, nothing written): tools/refresh-videos.mjs keeps the lists as they are.
+  const inFeed = new Set(); // every id the feed named, also the entries dropped below
   const entries = await readFeed(CHANNEL_ID).then((all) => {
+    for (const f of all) inFeed.add(f.id);
     const films = all.filter((f) => !f.short);
     if (!films.length && db.films.length) throw new FeedUnavailableError('the feed listed no films; refusing to empty the page');
     return dropDuplicateEntries(films); // repeated "Live:" placeholders never become pages (WR-121)
@@ -84,6 +86,7 @@ if (!OFFLINE) {
   const unread = [];
   for (const k of db.films.filter((k) => !entries.some((f) => f.id === k.id))) {
     if (await isGone(k.id)) { console.log(`sync-ambience: ${k.id} is no longer public; removing it`); db.films = db.films.filter((x) => x.id !== k.id); continue; }
+    if (inFeed.has(k.id)) continue; // in the feed but refused above (a duplicate title): don't adopt that title by another route
     const meta = await filmMeta(k.id, { id: CHANNEL_ID, url: CHANNEL });
     for (const key of ['title', 'description']) {
       // whitespace at the ends differs between the feed and the watch page: not a change
