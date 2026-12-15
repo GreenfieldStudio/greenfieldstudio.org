@@ -87,10 +87,13 @@ if (!OFFLINE) {
   const budget = readBudget(); // 2 min in all, 3 empty reads in a row: the Shorts refresh and the deploy keep their time
   for (const k of db.films.filter((k) => !entries.some((f) => f.id === k.id))) {
     if (inFeed.has(k.id)) continue; // in the feed but refused above (a duplicate title): don't adopt that title by another route
-    // out of time or the page keeps failing: the film stays with its stored text. This comes BEFORE isGone: with no
-    // time left nothing may be read as "gone", and isGone's own request counts against the same total.
-    if (!budget.open()) { unread.push(k.id); continue; }
+    // out of time: the film stays with its stored text. This comes BEFORE isGone: with no time left nothing may be
+    // read as "gone", and isGone's own request counts against the same total. Misses in a row do not stop isGone
+    // (a refused watch page says nothing about oEmbed); they stop only the watch-page reads below.
+    if (budget.left() <= 0) { unread.push(k.id); continue; }
     if (await isGone(k.id, { timeoutMs: budget.left() })) { console.log(`sync-ambience: ${k.id} is no longer public; removing it`); db.films = db.films.filter((x) => x.id !== k.id); continue; }
+    if (!budget.open()) { unread.push(k.id); continue; } // too many misses in a row, or the time ran out during isGone
+    const before = k.seconds ? 0 : secondsOf(k); // the length as the stored title/description state it, if `seconds` is not stored
     const meta = await filmMeta(k.id, { id: CHANNEL_ID, url: CHANNEL }, { timeoutMs: budget.left() });
     // A page that was read and says "unlisted" or "private" is a successful read: no miss, no warning, its own line.
     // Only a failed fetch, or a page without usable videoDetails, is a miss.
@@ -102,15 +105,15 @@ if (!OFFLINE) {
       if (key === 'title') {
         // the same title as another film would give two identical cards (the feed filter refuses that too)
         if (db.films.some((x) => x !== k && String(x.title).trim().toLowerCase() === meta.title.trim().toLowerCase())) { console.log(`sync-ambience: ${k.id} would get the title of another film; kept its title`); continue; }
-        // A retitle must not drop the film's length: without `seconds` it is read from "3 Hours" in the title.
-        // Pinned only when the NEW title states no length; a new title that states one (also a corrected one) is the truth.
-        if (!k.seconds && !secondsOf({ ...k, title: meta.title })) { const s = secondsOf(k); if (s) k.seconds = s; }
       }
       k[key] = meta[key];
       console.log(`sync-ambience: new ${key} for ${k.id}`);
     }
+    // An edit must not drop the film's length: without `seconds` it is read from "3 Hours" in the title or the
+    // description. Pinned only when the new texts state none; one that states a length (also a corrected one) is the truth.
+    if (before && !k.seconds && !secondsOf(k)) k.seconds = before;
     if (meta.title === undefined && meta.description === undefined) unread.push(k.id); // nothing usable: failed or implausible
-    else if (meta.description === undefined) noDesc.push(k.id); // a title came, the description did not: the old text stays
+    else if (meta.description === undefined && k.description) noDesc.push(k.id); // a title came, the description did not: the old text stays
   }
   // cloud runners are sometimes refused the watch page: say so, or stale text looks like a clean run
   if (unread.length) console.log(`::warning::sync-ambience: could not read the title or description of ${unread.length} film(s) outside the feed (or out of time); kept the stored text: ${unread.join(', ')}`);

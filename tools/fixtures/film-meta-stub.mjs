@@ -18,11 +18,13 @@ globalThis.fetch = async (input) => {
   }
   if (url.hostname === 'i.ytimg.com') return no; // the committed thumbnails are kept
   if (url.pathname === '/oembed') {
+    // "gonelast": the watch page is refused for every film; oEmbed says the oldest film AAAAAAAAAAA is gone
+    if (process.env.META_MODE === 'gonelast' && url.searchParams.get('url').endsWith('AAAAAAAAAAA')) return no; // the oldest film
     return process.env.META_MODE === 'down' ? new Response('not json') : new Response('{}');
   }
   if (url.pathname === '/watch') {
     console.log(`film-meta-stub: watch-request ${url.searchParams.get('v')}`);
-    if (process.env.META_MODE === 'down') return new Response('', { status: 429 });
+    if (process.env.META_MODE === 'down' || process.env.META_MODE === 'gonelast') return new Response('', { status: 429 });
     // "notitlehours": the new title no longer says how long the film is
     // "sametitle": the new title is the title of the feed film
     // "corrected": the new title states another length ("2 Hours")

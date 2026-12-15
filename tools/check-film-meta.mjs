@@ -105,14 +105,15 @@ function sync(mode, { extra = 0, keepSeconds = true } = {}) {
       if (!keepSeconds) delete stored.seconds;
       return stored;
     });
-    writeFileSync(db, JSON.stringify({ films: [feed, ...olds] }, null, 2));
+    // "unlistedfirst": the public film is read LAST (the loop follows the file order)
+    writeFileSync(db, JSON.stringify({ films: [feed, ...(mode === 'unlistedfirst' || mode === 'gonelast' ?[...olds.slice(1), olds[0]] : olds)] }, null, 2));
     const r = spawnSync(process.execPath, ['--import', pathToFileURL(join(root, 'tools', 'fixtures', 'film-meta-stub.mjs')).href, join(root, 'tools', 'sync-ambience.mjs')],
       { encoding: 'utf8', timeout: 60000, env: { ...process.env, META_MODE: mode, META_FEED_ID: feed.id } });
     assert.equal(r.status, 0, r.stderr || r.stdout);
     return {
       out: r.stdout,
       film: JSON.parse(readFileSync(db, 'utf8')).films.find((f) => f.id === ID),
-      page: readFileSync(join(root, 'ambience', 'old-title', 'index.html'), 'utf8'),
+      page: existsSync(join(root, 'ambience', 'old-title', 'index.html')) ? readFileSync(join(root, 'ambience', 'old-title', 'index.html'), 'utf8') : '',
     };
   } finally { rmSync(root, { recursive: true, force: true }); }
 }
@@ -168,7 +169,14 @@ test('unlisted films that were read are not misses: a public film behind four of
   const { film, out } = sync('unlistedfirst', { extra: 4 });
   assert.equal(film.title, NEW_TITLE);
   assert.match(out, /ZZZZZZZZZZ3 is unlisted or private on its page/);
+  assert.ok(out.indexOf('watch-request AAAAAAAAAAA') > out.indexOf('watch-request ZZZZZZZZZZ3'), 'the public film is read last');
   assert.doesNotMatch(out, /::warning::/);
+});
+
+test('three failed watch reads in a row do not stop the removal check of a film that is gone', () => {
+  const { out } = sync('gonelast', { extra: 4 });
+  assert.match(out, /AAAAAAAAAAA is no longer public; removing it/); // the oldest, checked after 3 failed reads
+  assert.equal((out.match(/watch-request (AAAAAAAAAAA|ZZZZZZZZZZ\d)/g) || []).length, 3, `the reads still stopped after 3: ${out}`);
 });
 
 test('filmMeta says which it was: failed, or read and not public', async () => {
