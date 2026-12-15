@@ -83,14 +83,19 @@ if (!OFFLINE) {
   // The feed only reaches back ~15 videos, so a film missing from it is not necessarily gone. Ask
   // YouTube about each one before it leaves the site (made private or deleted); otherwise it stays.
   // A film that stays is re-read too, so a retitle reaches the site; its slug (its address) never changes.
-  const unread = [];
+  const unread = [], noDesc = [];
   const budget = readBudget(); // 2 min in all, 3 empty reads in a row: the Shorts refresh and the deploy keep their time
   for (const k of db.films.filter((k) => !entries.some((f) => f.id === k.id))) {
-    if (await isGone(k.id)) { console.log(`sync-ambience: ${k.id} is no longer public; removing it`); db.films = db.films.filter((x) => x.id !== k.id); continue; }
     if (inFeed.has(k.id)) continue; // in the feed but refused above (a duplicate title): don't adopt that title by another route
-    if (!budget.open()) { unread.push(k.id); continue; } // out of time or the page keeps failing: keep the stored text
-    const meta = await filmMeta(k.id, { id: CHANNEL_ID, url: CHANNEL });
-    budget.record(meta.title !== undefined || meta.description !== undefined);
+    // out of time or the page keeps failing: the film stays with its stored text. This comes BEFORE isGone: with no
+    // time left nothing may be read as "gone", and isGone's own request counts against the same total.
+    if (!budget.open()) { unread.push(k.id); continue; }
+    if (await isGone(k.id, { timeoutMs: budget.left() })) { console.log(`sync-ambience: ${k.id} is no longer public; removing it`); db.films = db.films.filter((x) => x.id !== k.id); continue; }
+    const meta = await filmMeta(k.id, { id: CHANNEL_ID, url: CHANNEL }, { timeoutMs: budget.left() });
+    // A page that was read and says "unlisted" or "private" is a successful read: no miss, no warning, its own line.
+    // Only a failed fetch, or a page without usable videoDetails, is a miss.
+    budget.record(meta.state !== 'failed');
+    if (meta.state === 'notpublic') { console.log(`sync-ambience: ${k.id} is unlisted or private on its page; kept the stored text`); continue; }
     for (const key of ['title', 'description']) {
       // whitespace at the ends differs between the feed and the watch page: not a change
       if (meta[key] === undefined || meta[key].trim() === String(k[key] || '').trim()) continue;
@@ -98,15 +103,18 @@ if (!OFFLINE) {
         // the same title as another film would give two identical cards (the feed filter refuses that too)
         if (db.films.some((x) => x !== k && String(x.title).trim().toLowerCase() === meta.title.trim().toLowerCase())) { console.log(`sync-ambience: ${k.id} would get the title of another film; kept its title`); continue; }
         // A retitle must not drop the film's length: without `seconds` it is read from "3 Hours" in the title.
-        if (!k.seconds) { const s = secondsOf(k); if (s) k.seconds = s; }
+        // Pinned only when the NEW title states no length; a new title that states one (also a corrected one) is the truth.
+        if (!k.seconds && !secondsOf({ ...k, title: meta.title })) { const s = secondsOf(k); if (s) k.seconds = s; }
       }
       k[key] = meta[key];
       console.log(`sync-ambience: new ${key} for ${k.id}`);
     }
-    if (meta.title === undefined && meta.description === undefined) unread.push(k.id); // nothing read: failed, unlisted or implausible
+    if (meta.title === undefined && meta.description === undefined) unread.push(k.id); // nothing usable: failed or implausible
+    else if (meta.description === undefined) noDesc.push(k.id); // a title came, the description did not: the old text stays
   }
   // cloud runners are sometimes refused the watch page: say so, or stale text looks like a clean run
-  if (unread.length) console.log(`::warning::sync-ambience: could not read the title or description of ${unread.length} film(s) outside the feed (or an unlisted one, or out of time); kept the stored text: ${unread.join(', ')}`);
+  if (unread.length) console.log(`::warning::sync-ambience: could not read the title or description of ${unread.length} film(s) outside the feed (or out of time); kept the stored text: ${unread.join(', ')}`);
+  if (noDesc.length) console.log(`::warning::sync-ambience: read the title but no description of ${noDesc.length} film(s) outside the feed; kept the stored description: ${noDesc.join(', ')}`);
   pruneThumbs(DIR, [...db.films.map((f) => f.id), 'coming-reef']); // coming-reef-*.webp is the no-film placeholder
   ensureSlugs(db); // a film the feed just brought in has no slug yet: without this its card links to "undefined/"
   db.films.sort((a, b) => (a.published < b.published ? 1 : a.published > b.published ? -1 : 0));

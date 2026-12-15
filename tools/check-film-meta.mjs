@@ -164,6 +164,47 @@ test('sync-ambience stops reading after 3 unreadable films in a row and names th
   assert.equal((out.match(/watch-request (AAAAAAAAAAA|ZZZZZZZZZZ\d)/g) || []).length, 3, 'only 3 reads were tried');
 });
 
+test('unlisted films that were read are not misses: a public film behind four of them is still read', () => {
+  const { film, out } = sync('unlistedfirst', { extra: 4 });
+  assert.equal(film.title, NEW_TITLE);
+  assert.match(out, /ZZZZZZZZZZ3 is unlisted or private on its page/);
+  assert.doesNotMatch(out, /::warning::/);
+});
+
+test('filmMeta says which it was: failed, or read and not public', async () => {
+  const pub = (await meta(PAGE)).state;
+  const unl = (await meta(PAGE.replace('"isUnlisted":false', '"isUnlisted":true'))).state;
+  const priv = (await meta(PAGE.replace(/"isPrivate":\w+/, '"isPrivate":true'))).state;
+  assert.deepEqual([pub, unl, priv, (await meta('')).state, (await meta('<html>no data</html>')).state], ['ok', 'notpublic', 'notpublic', 'failed', 'failed']);
+});
+
+test('a title that states another length is not overridden by the old length', () => {
+  const { film } = sync('corrected', { keepSeconds: false });
+  assert.match(film.title, /2 Hours/);
+  assert.equal(film.seconds, undefined);
+});
+
+test('a title read without a description is named in a warning', () => {
+  const { film, out } = sync('nodesc');
+  assert.equal(film.title, NEW_TITLE);
+  assert.equal(film.description, 'Old description.');
+  assert.match(out, /::warning::sync-ambience: read the title but no description of 1 film\(s\).*AAAAAAAAAAA/);
+});
+
+test('no request runs past the total budget: a hanging read is cut at the time left, and is not "gone"', async () => {
+  const hang = (_u, o) => new Promise((_, rej) => o.signal.addEventListener('abort', () => rej(new Error('aborted'))));
+  const t0 = Date.now();
+  assert.deepEqual(await youtube.filmMeta(ID, CH, { fetch: hang, timeoutMs: 40 }), {});
+  const real = globalThis.fetch;
+  globalThis.fetch = hang;
+  try { assert.equal(await youtube.isGone(ID, { timeoutMs: 40 }), false); } finally { globalThis.fetch = real; }
+  assert.ok(Date.now() - t0 < 3000);
+  let t = 0;
+  const b = youtube.readBudget({ ms: 1000, now: () => t });
+  t = 900; assert.equal(b.left(), 100);
+  t = 5000; assert.equal(b.left(), 0);
+});
+
 test('a film the feed names but the duplicate filter refuses is not re-read', () => {
   const { film, out } = sync('dup');
   assert.equal(film.title, 'Old Title, 3 Hours');

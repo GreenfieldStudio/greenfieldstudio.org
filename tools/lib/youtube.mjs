@@ -213,9 +213,9 @@ export function thumbSkipSummary(skippedIds, total) {
  * 401/403/404 for a private or deleted one. A network error or anything else counts as NOT gone:
  * a film stays on the page unless YouTube says it has left.
  */
-export async function isGone(id) {
+export async function isGone(id, { timeoutMs = 15000 } = {}) {
   try {
-    const r = await fetch(`https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${id}`)}&format=json`, { headers: UA, signal: AbortSignal.timeout(15000) });
+    const r = await fetch(`https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${id}`)}&format=json`, { headers: UA, signal: AbortSignal.timeout(Math.max(1, timeoutMs)) });
     return r.status === 401 || r.status === 403 || r.status === 404;
   } catch (_) { return false; }
 }
@@ -273,13 +273,25 @@ export async function filmMeta(id, channel, io = {}) {
   const get = io.fetch || fetch;
   const read = async (url) => {
     try {
-      const r = await get(url, { headers: UA, signal: AbortSignal.timeout(10000) });
+      // `io.timeoutMs`: what is left of the caller's total budget, so no request runs past it
+      const r = await get(url, { headers: UA, signal: AbortSignal.timeout(Math.max(1, Math.min(10000, io.timeoutMs ?? 10000))) });
       return r.ok ? await r.text() : '';
     } catch (_) { return ''; }
   };
   const page = await read(`https://www.youtube.com/watch?v=${id}`);
   const out = {};
+  // What the read was, for the caller (not enumerable, so the result still compares as {title, description}):
+  // 'failed' = the fetch failed or the page has no usable videoDetails (a miss); 'notpublic' = the page was read
+  // and says the film is unlisted or private (a successful read, nothing to take); 'ok' = read and public.
+  const state = (s) => Object.defineProperty(out, 'state', { value: s, enumerable: false, configurable: true });
   const d = embedded(page, 'videoDetails', 'videoId', id);
+  state('failed');
+  if (d && d.channelId === channel.id) {
+    const m = embedded(page, 'playerMicroformatRenderer', 'externalVideoId', id);
+    if (d.isPrivate || (m && m.isUnlisted === true)) state('notpublic');
+    else if (m && m.isUnlisted === false) state('ok');
+  }
+  // Language: the stored text is English; accept-language en is sent in UA, so a translated variant is not expected.
   // Text of a film that is not shown to be public is never taken over (an unlisted film stays on the site,
   // because oEmbed still answers for it, but edits made after it left the feed are not published). The page
   // must say so itself: microformat.isUnlisted === false for this video. A missing or odd value is "cannot
@@ -304,6 +316,7 @@ export function readBudget({ ms = 120000, misses = 3, now = Date.now } = {}) {
   let missed = 0;
   return {
     open: () => missed < misses && now() < end,
+    left: () => Math.max(0, end - now()), // ms of the total that remain: the timeout of the next request is capped by it
     record(gotSomething) { missed = gotSomething ? 0 : missed + 1; },
   };
 }

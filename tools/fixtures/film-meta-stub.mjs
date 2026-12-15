@@ -25,9 +25,17 @@ globalThis.fetch = async (input) => {
     if (process.env.META_MODE === 'down') return new Response('', { status: 429 });
     // "notitlehours": the new title no longer says how long the film is
     // "sametitle": the new title is the title of the feed film
-    const page = process.env.META_MODE === 'notitlehours' ? watch.replace(', 3 Hours', '')
-      : process.env.META_MODE === 'sametitle' ? watch.replace('New Title | Rain & Fire, 3 Hours', 'Feed film, 1 Hour') : watch;
-    return url.searchParams.get('v') === 'AAAAAAAAAAA' ? new Response(page) : no;
+    // "corrected": the new title states another length ("2 Hours")
+    // "nodesc": the page has a title and an empty description
+    // "unlistedfirst": every other film's page says "unlisted"; only the oldest film's page is public
+    const mode = process.env.META_MODE;
+    const v = url.searchParams.get('v');
+    const page = mode === 'notitlehours' ? watch.replace(', 3 Hours', '')
+      : mode === 'corrected' ? watch.replace(', 3 Hours', ', 2 Hours')
+      : mode === 'nodesc' ? watch.replace(/"shortDescription":".*?","thumbnail"/, '"shortDescription":"","thumbnail"')
+      : mode === 'sametitle' ? watch.replace('New Title | Rain & Fire, 3 Hours', 'Feed film, 1 Hour') : watch;
+    if (mode === 'unlistedfirst' && v !== 'AAAAAAAAAAA') return new Response(watch.replaceAll('AAAAAAAAAAA', v).replace('"isUnlisted":false', '"isUnlisted":true'));
+    return v === 'AAAAAAAAAAA' ? new Response(page) : no;
   }
   throw new Error(`film-meta-stub: unexpected request ${url}`);
 };
