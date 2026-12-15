@@ -79,9 +79,11 @@ export function mountNight(sound, { doc = document, win = window, nav = navigato
       b.setAttribute('aria-pressed', String(on));
       b.className = on ? 'wa-btn wa-btn-brass' : 'wa-btn';
     });
+    // A locked phone can stop the sound with no fade, so each line that names the fade also names its condition.
+    const held = 'while this page stays open and the screen is on';
     const text = !min ? 'Sleep timer off.'
-      : deadline ? `${Math.max(1, Math.ceil(left() / 60))} min left on the timer. It fades over the last ${FADE_S / 60} min.`
-        : `Starts with the sound: ${min} min, fading over the last ${FADE_S / 60} min.`;
+      : deadline ? `${Math.max(1, Math.ceil(left() / 60))} min left on the timer. It fades over the last ${FADE_S / 60} min ${held}.`
+        : `Starts with the sound: ${min} min, fading over the last ${FADE_S / 60} min ${held}.`;
     if (note.textContent !== text) note.textContent = text;
   }
 

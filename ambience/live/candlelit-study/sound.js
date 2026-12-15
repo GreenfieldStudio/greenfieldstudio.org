@@ -14,6 +14,7 @@ import { rng } from '../shared/prng.js';
 import { Pink, OnePole, Drift, BandPass } from '../shared/dsp.js';
 import { createRain } from './rain.js';
 import { createPiano } from './piano.js';
+import { playCarols } from './carols.js';
 
 // Overall trim of the rain, wind and room tone: puts the page's own 600 s render (Chrome, through the limiter of
 // audio.js and its make-up gain of about 1.7 dB) at about -23.5 LUFS at the default volume (DEFAULT_VOLUME 0.8). The
@@ -81,6 +82,15 @@ export function createVoice(sampleRate, seed = 'candlelit-study', opts = {}) {
   // Piano (piano mode): rendered a block ahead like the rain, and only while its gain is above zero. When it glides to
   // zero the piano is reset (no ringing notes, an empty room), so it also costs no CPU in the rain mode.
   const piano = createPiano(sr, seed + ':piano');
+  // WR-2282: `carols` in a mix swaps the piano's music. The swap waits until the piano is silent (it is faded first), so
+  // no ringing note is cut off.
+  let stopCarols = null, wantCarols = !!(opts.mix && opts.mix.carols > 0);
+  const swapMusic = () => {
+    if (wantCarols === !!stopCarols) return;
+    if (wantCarols) stopCarols = playCarols(piano, seed + ':piano'); else { stopCarols(); stopCarols = null; }
+    want = gainsOf(target);
+  };
+  if (wantCarols) swapMusic();
   // In small slices, not one BLOCK: a 4096-sample piano render is 6 to 8 ms on a fast desktop (the notes, their reverb and the
   // look-ahead leveler), several times a worklet callback's 2.7 ms, and it would land in one callback every 85 ms. A slice of
   // PIANO_BLOCK is about the size of a callback, so the load is the same every time. The piano is a sample-by-sample machine:
@@ -145,6 +155,7 @@ export function createVoice(sampleRate, seed = 'candlelit-study', opts = {}) {
 
         // Piano (only while it is on).
         if (gPiano !== want.piano) gPiano = Math.abs(want.piano - gPiano) < 1e-6 ? want.piano : gPiano + (want.piano - gPiano) * glide;
+        if (wantCarols !== !!stopCarols && gPiano < 0.001) swapMusic();
         let keyL = 0, keyR = 0;
         if (gPiano > 0) {
           if (pianoAt >= PIANO_BLOCK) { piano.render(pianoL, pianoR, PIANO_BLOCK); pianoAt = 0; }
@@ -182,7 +193,11 @@ export function createVoice(sampleRate, seed = 'candlelit-study', opts = {}) {
         Lo[i] = softPeak(outL) + keyL; Ro[i] = softPeak(outR) + keyR;
       }
     },
-    setMix(m) { target = clampMix(Object.assign({}, target, m)); want = gainsOf(target); },
+    setMix(m) {
+      target = clampMix(Object.assign({}, target, m)); want = gainsOf(target);
+      if (m && 'carols' in m) wantCarols = m.carols > 0;
+      if (wantCarols !== !!stopCarols) { if (gPiano < 0.001) swapMusic(); else want.piano = 0; }
+    },
     mix: () => ({ ...target }),
     // The wind's gust level (0..1) in the block rendered ahead; for the tests.
     gust: () => rain.gust(),

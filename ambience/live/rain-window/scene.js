@@ -17,7 +17,7 @@ const sound = mountSound({ el: document.getElementById('sound'), worklet: 'sound
 mountControls({ stage: document.getElementById('stage'), sound });
 mountMixer({ el: document.getElementById('sound'), sound, key: 'wa-mix-rain-window',
   layers: [{ id: 'glass', label: 'Rain on glass', def: 0.8 }, { id: 'wind', label: 'Wind', def: 0.6 }] });
-window.WAFunnel.mount(document.getElementById('card'), 'rain-window', { base: '../../', linksUrl: '../links.json' });
+window.WAFunnel?.mount(document.getElementById('card'), 'rain-window', { base: '../../', linksUrl: '../links.json' });
 
 const HIGHP = `#ifdef GL_FRAGMENT_PRECISION_HIGH
 precision highp float;
