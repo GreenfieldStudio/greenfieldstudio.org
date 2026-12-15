@@ -137,11 +137,13 @@ export function softenTitle(title) {
  */
 // Only fixed pointer phrasings, never a loose "word ... below" window: "A river passes below the bridge and links
 // two lakes." and "The paths link the lake below." are film copy and must stay.
+const END = String.raw`(?=\s*(?:[,.:;!?)\]"'”’]|$))`;
 const POINTS_ELSEWHERE = new RegExp([
-  String.raw`\b(?:links?|linked|listed|credits)\s+(?:(?:are|is|can|be|found|all|listed|linked)\s+){0,2}below\b`, // "linked below", "credits are listed below"
+  // the phrase must END the clause: "The streams link below the old bridge." is film copy
+  String.raw`\b(?:links?|linked|listed|credits)\s+(?:(?:are|is|can|be|found|all|listed|linked)\s+){0,2}below\b${END}`, // "linked below", "credits are listed below"
   String.raw`\bbelow\s*[,:]\s*(?:are\s+)?(?:the\s+)?links?\b`, // "below: the links"
   String.raw`\bbelow\s+(?:are|is)\s+(?:the\s+)?links?\b`, // "below are the links"
-  String.raw`\b(?:of|in|see|from|on)\s+(?:this|the)\s+(?:video\s+)?description\b`, // "at the end of this description"
+  String.raw`\b(?:of|in|see|from|on)\s+(?:this|the)\s+(?:video\s+)?description\b${END}`, // "at the end of this description"
 ].join('|'), 'i');
 // a sentence may end inside a bracket or a quote: "(links below.) The fire crackles." is two sentences
 export const noPointers = (t) => (POINTS_ELSEWHERE.test(t) ? t.split(/(?<=[.!?][)\]"'”’]*)\s+/).filter((x) => !POINTS_ELSEWHERE.test(x)).join(' ') : t);
@@ -178,17 +180,20 @@ export function parseDescription(f, soften = false) {
   const body = [];
   const chap = /^((?:\d{1,2}:)?\d{1,2}:\d{2})\s+(.+)$/;
   const toSec = (t) => t.split(':').reduce((a, n) => a * 60 + Number(n), 0);
-  let inCredits = false; // the Credits section runs to the end of the description: its names are never printed
+  // The Credits section is never printed (its names are on YouTube): the block with the heading is cut at it, and
+  // the blocks after it count only for chapters.
+  const creditAt = blocks.findIndex((b) => b.split('\n').some((l) => CREDITS_LINE.test(l)));
+  if (creditAt >= 0) {
+    const ls = blocks[creditAt].split('\n');
+    blocks[creditAt] = ls.slice(0, ls.findIndex((l) => CREDITS_LINE.test(l))).join('\n').trim();
+  }
   let dropList = false; // a list whose introduction was dropped ("Linked below:") goes too
   blocks.forEach((b, i) => {
-    if (inCredits) return;
-    let lines = b.split('\n').map((l) => l.trim());
-    const at = i ? lines.findIndex((l) => CREDITS_LINE.test(l)) : -1;
-    if (at >= 0) { inCredits = true; lines = lines.slice(0, at); if (!lines.length) return; b = lines.join('\n'); }
+    const lines = b.split('\n').map((l) => l.trim());
     // a heading line ("Chapters:", "Timestamps") may sit in the same block as the times, without a blank line between
     const rest = lines.length > 1 && CHAPTER_HEADING.test(lines[0]) ? lines.slice(1) : lines;
     if (rest.every((l) => chap.test(l))) { rest.forEach((l) => { const m = chap.exec(l); chapters.push({ s: toSec(m[1]), label: m[2] }); }); return; }
-    if (i === 0) return; // the summary, used separately
+    if (i === 0 || (creditAt >= 0 && i > creditAt)) return; // the summary, used separately; or after the credits
     if (/https?:\/\/|(^|\s)#\w|(^|\s)@\w/.test(b)) return; // links, hashtags and handles are housekeeping
     const out = [];
     let list = null;

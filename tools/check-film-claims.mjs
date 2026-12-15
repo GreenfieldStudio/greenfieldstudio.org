@@ -111,7 +111,7 @@ test('a first paragraph that is only a pointer falls back to the film name, on t
 });
 
 test('a sentence that only looks like a pointer is film copy and stays', () => {
-  for (const s of ['A river passes below the bridge and links two lakes.', 'The paths link the lake below.', 'Mist hangs below, and the lights are listed in the old log.']) {
+  for (const s of ['A river passes below the bridge and links two lakes.', 'The paths link the lake below.', 'The streams link below the old bridge.', 'See the reeds in the description of the lake.', 'Mist hangs below, and the lights are listed in the old log.']) {
     const f = { ...pointing, description: `${s}\n\n${s}\n\nSecond paragraph.` };
     const html = renderFilmPage(f, []);
     assert.ok(html.includes(`<p class="lede">${s}</p>`) || html.includes(s), `lost: ${s}`);
@@ -143,6 +143,15 @@ test('credit names without a link are never printed either', () => {
   assert.ok(!/Studio A|Studio B|Owl model/.test(html), 'a credit line is on the page');
   assert.ok(html.includes('Credits for this film are in'));
   assert.ok(html.includes('<p>The fire crackles.</p>'));
+});
+
+test('a Credits heading in the first block, and chapters after the credits, are handled', () => {
+  const f = { ...pointing, description: 'Snow on a castle.\nCredits\n- Owl model by Studio A\n\n0:00 Start\n1:00 Middle\n2:00 End' };
+  const html = renderFilmPage(f, []);
+  assert.ok(!/Studio A|Owl model/.test(html), 'a credit line is on the page');
+  assert.ok(html.includes('Credits for this film are in'));
+  assert.ok(html.includes('1:00') && html.includes('Middle'), 'the chapters after the credits were lost');
+  assert.equal(firstLine(f, false), 'Snow on a castle.');
 });
 
 test('other pointer wordings go, a sentence after a closing bracket stays, and a worded Credits heading counts', () => {
