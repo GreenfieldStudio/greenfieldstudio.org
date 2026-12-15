@@ -54,9 +54,10 @@ thumbnail, records the film in `assets/media/ambience/films/films.json` and rewr
 `/ambience/`. Unlisted, private or still-processing uploads aren't in the feed, so they stay off the
 site by themselves; a film that is no longer in the feed is removed only if YouTube (oEmbed) says it
 is private or deleted, because the feed reaches back just ~15 videos. A listed film outside the feed also has
-its title and description re-read every run, from its public watch page (title only from oEmbed if the page
-can't be read); anything unreadable or implausible keeps the stored text, with a `::warning::` line, and the
-slug never changes. With no public film the page shows a "coming soon" card. A film plays in
+its title and description re-read every run, from its watch page, and only when that page says the film is
+public (not unlisted or private); anything unreadable, unlisted, implausible or empty keeps the stored text, with a
+`::warning::` line. The re-reads have a 2 minute budget and stop after 3 failures in a row. The slug and the
+stored length never change. An unlisted film stays on the site (oEmbed still answers for it) with the text it had. With no public film the page shows a "coming soon" card. A film plays in
 YouTube's privacy-enhanced player (youtube-nocookie.com) inside a dialog, created only on click.
 Each card's length, "4K" and frame rate are read from the film's own description, so a spec is never
 shown that the video doesn't state.

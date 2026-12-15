@@ -53,14 +53,41 @@ test('an implausible value is dropped on its own; the other one is kept', async 
   }
 });
 
-test('without the watch page the title comes from oEmbed, from our channel only', async () => {
-  assert.deepEqual(await meta(undefined, oembed('From oEmbed')), { title: 'From oEmbed' });
-  assert.deepEqual(await meta(undefined, oembed('From oEmbed', 'https://www.youtube.com/@Someone')), {});
-  assert.deepEqual(await meta(undefined, oembed('')), {});
+test('oEmbed is not a source for the title: it cannot say whether the film is unlisted', async () => {
+  assert.deepEqual(await meta(undefined, oembed('From oEmbed')), {});
 });
 
-/** Run the real sync on a copy of the site whose films.json holds one old film (outside the feed). */
-function sync(mode) {
+test('an unlisted film, or one whose page does not say it is public, gives nothing', async () => {
+  const mf = (s) => PAGE.replace('"isUnlisted":false', s);
+  for (const page of [mf('"isUnlisted":true'), mf('"isUnlisted":"false"'), mf('"isUnlistedX":false'), mf('"isUnlisted":null'),
+    PAGE.replace('"playerMicroformatRenderer"', '"otherRenderer"'), // no microformat at all
+    PAGE.replace('"externalVideoId":"AAAAAAAAAAA"', '"externalVideoId":"BBBBBBBBBBB"')]) { // microformat of another video
+    assert.deepEqual(await meta(page, oembed('From oEmbed')), {}, page.slice(page.indexOf('microformat'), page.indexOf('microformat') + 90));
+  }
+});
+
+test('an explicitly empty description is kept as "cannot tell" (stored text stays)', async () => {
+  const page = PAGE.replace(/"shortDescription":".*?","thumbnail"/, () => '"shortDescription":"","thumbnail"');
+  assert.deepEqual(await meta(page), { title: NEW_TITLE });
+});
+
+test('the read budget stops after 3 empty reads in a row, or when the time is spent', () => {
+  let t = 0;
+  const b = youtube.readBudget({ ms: 1000, misses: 3, now: () => t });
+  b.record(false); b.record(false); b.record(true); b.record(false); b.record(false);
+  assert.equal(b.open(), true, 'a read in between resets the count');
+  b.record(false);
+  assert.equal(b.open(), false);
+  const c = youtube.readBudget({ ms: 1000, misses: 3, now: () => t });
+  t = 999; assert.equal(c.open(), true);
+  t = 1000; assert.equal(c.open(), false);
+});
+
+/**
+ * Run the real sync on a copy of the site whose films.json holds old films outside the feed (`extra` more than
+ * the first, each unreadable in "down" mode). `keepSeconds: false` stores the film without a length.
+ */
+function sync(mode, { extra = 0, keepSeconds = true } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'check-film-meta-'));
   try {
     cpSync(SITE, root, { recursive: true, filter: (p) => !/[\\/](\.git|\.deploy|\.live|\.audit|\.claude|play|node_modules|press[\\/]files)$/.test(p) });
@@ -68,13 +95,19 @@ function sync(mode) {
     const films = JSON.parse(readFileSync(db, 'utf8')).films;
     const [feed, old] = [films[0], films[1]];
     // the fixture's video id stands in for the old film, with its thumbnails
-    for (const size of ['640.webp', '1280.webp', 'og.jpg']) {
-      const from = join(dirname(db), `${old.id}-${size}`);
-      if (existsSync(from)) cpSync(from, join(dirname(db), `${ID}-${size}`));
-    }
-    const stored = { ...old, id: ID, title: 'Old Title, 3 Hours', description: 'Old description.', slug: 'old-title', published: '2020-01-01' };
-    delete stored.displayTitle;
-    writeFileSync(db, JSON.stringify({ films: [feed, stored] }, null, 2));
+    const ids = [ID, ...Array.from({ length: extra }, (_, i) => `ZZZZZZZZZZ${i}`)];
+    const olds = ids.map((id, i) => {
+      for (const size of ['640.webp', '1280.webp', 'og.jpg']) {
+        const from = join(dirname(db), `${old.id}-${size}`);
+        if (existsSync(from)) cpSync(from, join(dirname(db), `${id}-${size}`));
+      }
+      const stored = { ...old, id, title: i ? `Other Title ${i}, 3 Hours` : 'Old Title, 3 Hours', description: 'Old description.',
+        slug: i ? `other-title-${i}` : 'old-title', published: `2020-01-0${i + 1}` };
+      delete stored.displayTitle;
+      if (!keepSeconds) delete stored.seconds;
+      return stored;
+    });
+    writeFileSync(db, JSON.stringify({ films: [feed, ...olds] }, null, 2));
     const r = spawnSync(process.execPath, ['--import', pathToFileURL(join(root, 'tools', 'fixtures', 'film-meta-stub.mjs')).href, join(root, 'tools', 'sync-ambience.mjs')],
       { encoding: 'utf8', timeout: 60000, env: { ...process.env, META_MODE: mode, META_FEED_ID: feed.id } });
     assert.equal(r.status, 0, r.stderr || r.stdout);
@@ -101,6 +134,21 @@ test('sync-ambience keeps the stored text when the fetch fails, and says so', ()
   assert.equal(film.title, 'Old Title, 3 Hours');
   assert.equal(film.description, 'Old description.');
   assert.match(out, /::warning::sync-ambience: could not read .* 1 film\(s\).*AAAAAAAAAAA/);
+});
+
+test('a retitle that drops the length from the title keeps the length (it was only in the title)', () => {
+  const { film, page } = sync('notitlehours', { keepSeconds: false });
+  assert.equal(film.title, 'New Title | Rain & Fire'); // no hours in the new title ...
+  assert.equal(film.seconds, 10800); // ... but the old title's "3 Hours" was pinned before the swap
+  assert.match(page, /PT3H0M0S/);
+});
+
+test('sync-ambience stops reading after 3 unreadable films in a row and names the rest', () => {
+  const { out } = sync('down', { extra: 4 });
+  const warn = out.split('\n').find((l) => l.startsWith('::warning::')) || '';
+  assert.match(warn, /5 film\(s\)/);
+  for (const id of ['AAAAAAAAAAA', 'ZZZZZZZZZZ0', 'ZZZZZZZZZZ1', 'ZZZZZZZZZZ2', 'ZZZZZZZZZZ3']) assert.ok(warn.includes(id), id);
+  assert.equal((out.match(/watch-request (AAAAAAAAAAA|ZZZZZZZZZZ\d)/g) || []).length, 3, 'only 3 reads were tried');
 });
 
 test('a film the feed names but the duplicate filter refuses is not re-read', () => {

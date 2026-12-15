@@ -215,7 +215,7 @@ export function thumbSkipSummary(skippedIds, total) {
  */
 export async function isGone(id) {
   try {
-    const r = await fetch(`https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${id}`)}&format=json`, { headers: UA });
+    const r = await fetch(`https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${id}`)}&format=json`, { headers: UA, signal: AbortSignal.timeout(15000) });
     return r.status === 401 || r.status === 403 || r.status === 404;
   } catch (_) { return false; }
 }
@@ -242,9 +242,9 @@ const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f<>]/;
 const plausible = (s, max) => typeof s === 'string' && !!s.trim() && [...s].length <= max && !CONTROL.test(s);
 const plausibleTitle = (s) => plausible(s, 100) && !/[\n\r\t]/.test(s);
 
-/** The `videoDetails` object embedded in a watch page, only if it is about `id`; null otherwise. */
-function videoDetails(page, id) {
-  for (const m of page.matchAll(/"videoDetails":(?=\{)/g)) {
+/** The `<key>` object embedded in a watch page whose `idField` is `id`; null otherwise. */
+function embedded(page, key, idField, id) {
+  for (const m of page.matchAll(new RegExp(`"${key}":(?=\\{)`, 'g'))) {
     // walk to the matching brace, stepping over strings (they may hold braces)
     const token = /"(?:[^"\\]|\\.)*"|[{}]/g;
     const start = token.lastIndex = m.index + m[0].length;
@@ -254,7 +254,7 @@ function videoDetails(page, id) {
       else if (t[0] === '}' && --depth === 0) {
         try {
           const d = JSON.parse(page.slice(start, token.lastIndex));
-          if (d.videoId === id) return d;
+          if (d[idField] === id) return d;
         } catch (_) { /* cut off or not JSON: try the next one */ }
         break;
       }
@@ -265,8 +265,7 @@ function videoDetails(page, id) {
 
 /**
  * A listed film's current title and description, for films the feed no longer reaches. Public data, no key:
- * the watch page carries both; oEmbed (which answers cloud runners more reliably) carries the title only.
- * Each is returned only when it is plausible and belongs to this video and this channel, so the result may
+ * the watch page carries both. Each is returned only when it is plausible and belongs to this video and this channel, so the result may
  * hold both, one, or neither ({}): the caller keeps its stored value for whatever is missing.
  * `channel` is { id, url }. `io` is for tests: { fetch }.
  */
@@ -274,24 +273,39 @@ export async function filmMeta(id, channel, io = {}) {
   const get = io.fetch || fetch;
   const read = async (url) => {
     try {
-      const r = await get(url, { headers: UA, signal: AbortSignal.timeout(20000) });
+      const r = await get(url, { headers: UA, signal: AbortSignal.timeout(10000) });
       return r.ok ? await r.text() : '';
     } catch (_) { return ''; }
   };
-  const watch = `https://www.youtube.com/watch?v=${id}`;
+  const page = await read(`https://www.youtube.com/watch?v=${id}`);
   const out = {};
-  const d = videoDetails(await read(watch), id);
-  if (d && d.channelId === channel.id && !d.isPrivate) {
+  const d = embedded(page, 'videoDetails', 'videoId', id);
+  // Text of a film that is not shown to be public is never taken over (an unlisted film stays on the site,
+  // because oEmbed still answers for it, but edits made after it left the feed are not published). The page
+  // must say so itself: microformat.isUnlisted === false for this video. A missing or odd value is "cannot
+  // tell", which means "keep the stored text". oEmbed cannot answer this, so it is not a source for the title.
+  const mf = embedded(page, 'playerMicroformatRenderer', 'externalVideoId', id);
+  if (d && d.channelId === channel.id && !d.isPrivate && mf && mf.isUnlisted === false) {
     if (plausibleTitle(d.title)) out.title = d.title;
+    // An explicitly empty description is NOT taken as "the owner deleted it": a degraded response can also
+    // carry an empty value, and a deletion cannot be told from that here. The stored text stays (as before).
     if (plausible(d.shortDescription, 5000)) out.description = d.shortDescription.replace(/\r\n?/g, '\n');
   }
-  if (!out.title) {
-    try {
-      const o = JSON.parse(await read(`https://www.youtube.com/oembed?url=${encodeURIComponent(watch)}&format=json`));
-      if (o.author_url === channel.url && plausibleTitle(o.title)) out.title = o.title;
-    } catch (_) { /* no answer, or not JSON */ }
-  }
   return out;
+}
+
+/**
+ * A small budget for the per-film reads of one run: stop reading when `ms` have passed or `misses` reads in a
+ * row gave nothing (the watch page is refused or down), so the Shorts refresh and the deploy keep their time.
+ * `now` is for tests.
+ */
+export function readBudget({ ms = 120000, misses = 3, now = Date.now } = {}) {
+  const end = now() + ms;
+  let missed = 0;
+  return {
+    open: () => missed < misses && now() < end,
+    record(gotSomething) { missed = gotSomething ? 0 : missed + 1; },
+  };
 }
 
 export const clock = (s) => {

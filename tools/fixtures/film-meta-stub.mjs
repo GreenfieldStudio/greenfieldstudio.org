@@ -21,8 +21,11 @@ globalThis.fetch = async (input) => {
     return process.env.META_MODE === 'down' ? new Response('not json') : new Response('{}');
   }
   if (url.pathname === '/watch') {
+    console.log(`film-meta-stub: watch-request ${url.searchParams.get('v')}`);
     if (process.env.META_MODE === 'down') return new Response('', { status: 429 });
-    return url.searchParams.get('v') === 'AAAAAAAAAAA' ? new Response(watch) : no;
+    // "notitlehours": the new title no longer says how long the film is
+    const page = process.env.META_MODE === 'notitlehours' ? watch.replace(', 3 Hours', '') : watch;
+    return url.searchParams.get('v') === 'AAAAAAAAAAA' ? new Response(page) : no;
   }
   throw new Error(`film-meta-stub: unexpected request ${url}`);
 };
