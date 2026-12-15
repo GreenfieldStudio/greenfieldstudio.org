@@ -187,13 +187,16 @@ export function parseDescription(f, soften = false) {
     const ls = blocks[creditAt].split('\n');
     blocks[creditAt] = ls.slice(0, ls.findIndex((l) => CREDITS_LINE.test(l))).join('\n').trim();
   }
-  let dropList = false; // a list whose introduction was dropped ("Linked below:") goes too
+  // a list whose introduction was dropped ("Linked below:") goes too, also when the introduction ends the first block
+  let dropList = !!blocks[0] && /:\s*$/.test(blocks[0]) && !/:\s*$/.test(blocks[0].split('\n').map(noPointers).filter(Boolean).join(' '));
+  // after the Credits heading only credit-like blocks (list items, links, "by", licences) are dropped: prose there stays
+  const creditLike = (b) => b.split('\n').every((l) => /^[-•]\s|https?:\/\/|\bby\b|licen[sc]e|\bCC[ -]BY\b/i.test(l.trim()));
   blocks.forEach((b, i) => {
     const lines = b.split('\n').map((l) => l.trim());
     // a heading line ("Chapters:", "Timestamps") may sit in the same block as the times, without a blank line between
     const rest = lines.length > 1 && CHAPTER_HEADING.test(lines[0]) ? lines.slice(1) : lines;
     if (rest.every((l) => chap.test(l))) { rest.forEach((l) => { const m = chap.exec(l); chapters.push({ s: toSec(m[1]), label: m[2] }); }); return; }
-    if (i === 0 || (creditAt >= 0 && i > creditAt)) return; // the summary, used separately; or after the credits
+    if (i === 0 || (creditAt >= 0 && i > creditAt && creditLike(b))) return; // the summary, used separately; or the credits
     if (/https?:\/\/|(^|\s)#\w|(^|\s)@\w/.test(b)) return; // links, hashtags and handles are housekeeping
     const out = [];
     let list = null;
@@ -210,7 +213,8 @@ export function parseDescription(f, soften = false) {
   const first = blocks[0] || f.title;
   // chapters need to start at 0:00 and be at least three, or YouTube itself would not show them
   const ok = chapters.length >= 3 && chapters[0].s === 0 ? chapters : [];
-  return { summary: noPointers(first.replace(/\n+/g, ' ')) || displayTitle(f), body, chapters: ok };
+  // each line is filtered on its own: a pointer line must not swallow the line before it
+  return { summary: first.split('\n').map(noPointers).filter(Boolean).join(' ') || displayTitle(f), body, chapters: ok };
 }
 
 const clip = (s, n) => (s.length <= n ? s : s.slice(0, n - 1).replace(/\s+\S*$/, '') + '…');

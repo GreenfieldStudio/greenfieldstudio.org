@@ -65,12 +65,14 @@ test('passIdsNear reads film-gate-pass.json next to the config', () => {
 
 const page = (n) => readFileSync(fileURLToPath(new URL(`../${n}`, import.meta.url)), 'utf8');
 const NO_MUSIC = /no music|music(?: in the films)?<\/dt><dd>none/i;
+// evidence of a blanket claim is a whole-film statement: "no music in the first hour" is not one
+const WHOLE = /\bno music\b(?!\s+(?:in|during|until|for|before|after|at)\b)|music(?: in the films)?<\/dt><dd>none/i;
 
 // A blanket sentence is allowed only if it holds for every listed film (FILM-CLAIMS-REGISTER.md, rule 1). The
 // Snowy Castle film (OqrXncgG1eo) has "No Music" BLOCKED, and its own text does not say it.
 test('no shared or site-wide sentence says "no music" while a listed film does not', () => {
   const films = read('../assets/media/ambience/films/films.json').films;
-  if (films.every((f) => NO_MUSIC.test(ownText(f)))) return;
+  if (films.every((f) => WHOLE.test(ownText(f)))) return;
   const strip = page('tools/sync-chrome.mjs').split('\n').filter((l) => l.includes('watch-strip-text'));
   assert.ok(strip.length === 1 && !NO_MUSIC.test(strip[0]), `sync-chrome watch strip: ${strip}`);
   for (const n of ['index.html', 'ambience/index.html']) {
@@ -160,6 +162,17 @@ test('other pointer wordings go, a sentence after a closing bracket stays, and a
   assert.ok(html.includes('<p>The valley below is white.</p>'), 'credits/listed pointers are still on the page');
   assert.ok(html.includes('<p>The fire crackles.</p>'), 'the sentence after the bracket was lost');
   assert.ok(html.includes('Credits for this film are in'), 'a worded Credits heading got no link');
+});
+
+test('Codex round 3 shapes: prose after credits stays, a pointer line keeps the line before it, an intro ending the first block drops its list, a partial "no music" is no evidence', () => {
+  const a = renderFilmPage({ ...pointing, description: 'Snow on a castle.\n\nCredits\n- Owl model by Studio A\n\nThe picture dims after the first hour.' }, []);
+  assert.ok(a.includes('The picture dims after the first hour.') && !/Studio A/.test(a), 'prose after the credits was lost');
+  assert.equal(firstLine({ ...pointing, description: 'Snow falls over the castle\nLinks below.' }, false), 'Snow falls over the castle');
+  const b = renderFilmPage({ ...pointing, description: 'Snow falls over the castle\nLinks below.\n\nIt is quiet.' }, []);
+  assert.ok(b.includes('Snow falls over the castle'), 'the summary line was swallowed');
+  const c = renderFilmPage({ ...pointing, description: 'Snow falls over the castle. Linked below:\n\n- Castle Night\n- Christmas Cabin\n\nIt is quiet.' }, []);
+  assert.ok(!/<li>Castle Night/.test(c), 'an orphan list stayed');
+  assert.ok(!WHOLE.test('There is no music in the first hour. The score starts at 1:00:00.') && WHOLE.test('No music. Just rain.'));
 });
 
 let failed = 0;
