@@ -24,7 +24,9 @@ globalThis.fetch = async (input) => {
     console.log(`film-meta-stub: watch-request ${url.searchParams.get('v')}`);
     if (process.env.META_MODE === 'down') return new Response('', { status: 429 });
     // "notitlehours": the new title no longer says how long the film is
-    const page = process.env.META_MODE === 'notitlehours' ? watch.replace(', 3 Hours', '') : watch;
+    // "sametitle": the new title is the title of the feed film
+    const page = process.env.META_MODE === 'notitlehours' ? watch.replace(', 3 Hours', '')
+      : process.env.META_MODE === 'sametitle' ? watch.replace('New Title | Rain & Fire, 3 Hours', 'Feed film, 1 Hour') : watch;
     return url.searchParams.get('v') === 'AAAAAAAAAAA' ? new Response(page) : no;
   }
   throw new Error(`film-meta-stub: unexpected request ${url}`);

@@ -32,9 +32,7 @@ test('a readable watch page gives the title and the whole description', async ()
 
 test('a failed, refused or unreadable fetch gives nothing', async () => {
   for (const page of [undefined, new Error('offline'), '<html>Before you continue to YouTube</html>', PAGE.slice(0, PAGE.indexOf('Second'))]) {
-    assert.deepEqual(await meta(page, undefined), {});
-    assert.deepEqual(await meta(page, new Error('offline')), {});
-    assert.deepEqual(await meta(page, '<html>no</html>'), {});
+    assert.deepEqual(await meta(page), {});
   }
 });
 
@@ -141,6 +139,21 @@ test('a retitle that drops the length from the title keeps the length (it was on
   assert.equal(film.title, 'New Title | Rain & Fire'); // no hours in the new title ...
   assert.equal(film.seconds, 10800); // ... but the old title's "3 Hours" was pinned before the swap
   assert.match(page, /PT3H0M0S/);
+});
+
+test('a retitle to the title of another film is refused; nothing is pinned for a title that did not change', () => {
+  const { film, out } = sync('sametitle', { keepSeconds: false });
+  assert.equal(film.title, 'Old Title, 3 Hours');
+  assert.equal(film.description, NEW_DESC); // the description is still taken
+  assert.equal(film.seconds, undefined);
+  assert.match(out, /would get the title of another film/);
+});
+
+test('filmMeta never asks oEmbed, whatever it would answer', async () => {
+  const seen = [];
+  const r = await youtube.filmMeta(ID, CH, { fetch: async (url) => { seen.push(url); return url.includes('/oembed') ? new Response(oembed('From oEmbed')) : new Response('', { status: 429 }); } });
+  assert.deepEqual(r, {});
+  assert.deepEqual(seen.filter((u) => u.includes('oembed')), []);
 });
 
 test('sync-ambience stops reading after 3 unreadable films in a row and names the rest', () => {

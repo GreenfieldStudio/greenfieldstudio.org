@@ -91,15 +91,19 @@ if (!OFFLINE) {
     if (!budget.open()) { unread.push(k.id); continue; } // out of time or the page keeps failing: keep the stored text
     const meta = await filmMeta(k.id, { id: CHANNEL_ID, url: CHANNEL });
     budget.record(meta.title !== undefined || meta.description !== undefined);
-    // A retitle must not drop the film's length: without `seconds` it is read from "3 Hours" in the title.
-    if (meta.title !== undefined && !k.seconds) { const s = secondsOf(k); if (s) k.seconds = s; }
     for (const key of ['title', 'description']) {
       // whitespace at the ends differs between the feed and the watch page: not a change
       if (meta[key] === undefined || meta[key].trim() === String(k[key] || '').trim()) continue;
+      if (key === 'title') {
+        // the same title as another film would give two identical cards (the feed filter refuses that too)
+        if (db.films.some((x) => x !== k && String(x.title).trim().toLowerCase() === meta.title.trim().toLowerCase())) { console.log(`sync-ambience: ${k.id} would get the title of another film; kept its title`); continue; }
+        // A retitle must not drop the film's length: without `seconds` it is read from "3 Hours" in the title.
+        if (!k.seconds) { const s = secondsOf(k); if (s) k.seconds = s; }
+      }
       k[key] = meta[key];
       console.log(`sync-ambience: new ${key} for ${k.id}`);
     }
-    if (meta.title === undefined || meta.description === undefined) unread.push(k.id);
+    if (meta.title === undefined && meta.description === undefined) unread.push(k.id); // nothing read: failed, unlisted or implausible
   }
   // cloud runners are sometimes refused the watch page: say so, or stale text looks like a clean run
   if (unread.length) console.log(`::warning::sync-ambience: could not read the title or description of ${unread.length} film(s) outside the feed (or an unlisted one, or out of time); kept the stored text: ${unread.join(', ')}`);
