@@ -110,6 +110,41 @@ test('a first paragraph that is only a pointer falls back to the film name, on t
   assert.equal(firstLine(f, true), 'Winter Castle 3 Hours');
 });
 
+test('a sentence that only looks like a pointer is film copy and stays', () => {
+  for (const s of ['A river passes below the bridge and links two lakes.', 'The paths link the lake below.', 'Mist hangs below, and the lights are listed in the old log.']) {
+    const f = { ...pointing, description: `${s}\n\n${s}\n\nSecond paragraph.` };
+    const html = renderFilmPage(f, []);
+    assert.ok(html.includes(`<p class="lede">${s}</p>`) || html.includes(s), `lost: ${s}`);
+    assert.ok(html.includes(`<p>${s}</p>`), `lost from the body: ${s}`);
+    assert.equal(firstLine(f, false), s);
+  }
+});
+
+test('a list whose introduction is dropped goes with it, also in the next block', () => {
+  for (const sep of ['\n', '\n\n']) {
+    const f = { ...pointing, description: `Snow on a castle.\n\nLinked below:${sep}- Castle Night\n- Christmas Cabin\n\nThe fire crackles.` };
+    const html = renderFilmPage(f, []);
+    assert.ok(!/Castle Night|Christmas Cabin|Linked below/.test(html), `an orphan list is left (separator ${JSON.stringify(sep)})`);
+    assert.ok(html.includes('<p>The fire crackles.</p>'));
+  }
+  const f = { ...pointing, description: 'Snow on a castle.\n\nWhat you hear:\n- a bell\n- an owl' };
+  assert.ok(renderFilmPage(f, []).includes('<li>a bell</li>'), 'a list under a kept introduction was lost');
+});
+
+test('a pointer to another film is no evidence that THIS film says "no music"', () => {
+  const f = { ...pointing, description: 'Snow on a castle.\n\nLinked below: the Christmas Cabin film, with no music.' };
+  assert.ok(!NO_MUSIC.test(ownText(f)), 'the cross-reference counts as this film\'s own claim');
+  assert.ok(NO_MUSIC.test(ownText({ ...pointing, description: 'Snow on a castle. No music.' })));
+});
+
+test('credit names without a link are never printed either', () => {
+  const f = { ...pointing, description: 'Snow on a castle.\n\nThe fire crackles.\n\nCredits\n- Owl model by Studio A\n- Bell by Studio B\n\nMore text after credits.' };
+  const html = renderFilmPage(f, []);
+  assert.ok(!/Studio A|Studio B|Owl model/.test(html), 'a credit line is on the page');
+  assert.ok(html.includes('Credits for this film are in'));
+  assert.ok(html.includes('<p>The fire crackles.</p>'));
+});
+
 test('other pointer wordings go, a sentence after a closing bracket stays, and a worded Credits heading counts', () => {
   const f = { ...pointing, description: 'Snow on a castle.\n\nFull credits are below. The other films are listed below. The valley below is white.\n\nSnow falls (links below.) The fire crackles.\n\nModel credits (CC BY 4.0):\n- "A" by B - https://example.com/a' };
   const html = renderFilmPage(f, []);

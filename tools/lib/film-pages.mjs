@@ -77,7 +77,7 @@ const iso = (s) => `PT${Math.floor(s / 3600)}H${Math.floor((s % 3600) / 60)}M${s
  * so the specs (4K, frame rate) are never read from it: a 30 fps film once showed as 60 fps that way.
  */
 const LINKY = /https?:\/\/|(^|\s)#\w|(^|\s)@\w/;
-export const ownText = (f) => `${f.title}\n${(f.description || '').split('\n').filter((l) => !LINKY.test(l)).join('\n')}`;
+export const ownText = (f) => `${f.title}\n${(f.description || '').split('\n').filter((l) => !LINKY.test(l)).map((l) => noPointers(l)).join('\n')}`; // a sentence that points at another film is not evidence about this one
 
 function specs(f) {
   const text = ownText(f);
@@ -135,11 +135,19 @@ export function softenTitle(title) {
  * ("linked below", "credits are at the end of this description") is dropped whole. A film whose description has a
  * "Credits" heading gets a link to that description instead.
  */
-const POINTS_ELSEWHERE = /\b(?:link(?:s|ed)?|listed|credits)\b[^.!?]{0,30}\bbelow\b|\bbelow\b[^.!?]{0,30}\blink(?:s|ed)?\b|\b(?:this|the)\s+(?:video\s+)?description\b/i;
+// Only fixed pointer phrasings, never a loose "word ... below" window: "A river passes below the bridge and links
+// two lakes." and "The paths link the lake below." are film copy and must stay.
+const POINTS_ELSEWHERE = new RegExp([
+  String.raw`\b(?:links?|linked|listed|credits)\s+(?:(?:are|is|can|be|found|all|listed|linked)\s+){0,2}below\b`, // "linked below", "credits are listed below"
+  String.raw`\bbelow\s*[,:]\s*(?:are\s+)?(?:the\s+)?links?\b`, // "below: the links"
+  String.raw`\bbelow\s+(?:are|is)\s+(?:the\s+)?links?\b`, // "below are the links"
+  String.raw`\b(?:of|in|see|from|on)\s+(?:this|the)\s+(?:video\s+)?description\b`, // "at the end of this description"
+].join('|'), 'i');
 // a sentence may end inside a bracket or a quote: "(links below.) The fire crackles." is two sentences
 export const noPointers = (t) => (POINTS_ELSEWHERE.test(t) ? t.split(/(?<=[.!?][)\]"'”’]*)\s+/).filter((x) => !POINTS_ELSEWHERE.test(x)).join(' ') : t);
 // "Credits", "Model credits:", "Credits (CC BY 4.0):" on a line of its own
-const hasCredits = (f) => /^[ \t]*(?:\p{L}+[ \t]+)?credits(?:[ \t]*\([^)\n]*\))?[ \t]*:?[ \t\r]*$/imu.test(f.description || '');
+const CREDITS_LINE = /^[ \t]*(?:\p{L}+[ \t]+)?credits(?:[ \t]*\([^)\n]*\))?[ \t]*:?[ \t\r]*$/iu;
+const hasCredits = (f) => (f.description || '').split('\n').some((l) => CREDITS_LINE.test(l));
 
 /** The first line of the description (the hub's structured data), with the same rules. */
 export const firstLine = (f, soften) => {
@@ -170,8 +178,13 @@ export function parseDescription(f, soften = false) {
   const body = [];
   const chap = /^((?:\d{1,2}:)?\d{1,2}:\d{2})\s+(.+)$/;
   const toSec = (t) => t.split(':').reduce((a, n) => a * 60 + Number(n), 0);
+  let inCredits = false; // the Credits section runs to the end of the description: its names are never printed
+  let dropList = false; // a list whose introduction was dropped ("Linked below:") goes too
   blocks.forEach((b, i) => {
-    const lines = b.split('\n').map((l) => l.trim());
+    if (inCredits) return;
+    let lines = b.split('\n').map((l) => l.trim());
+    const at = i ? lines.findIndex((l) => CREDITS_LINE.test(l)) : -1;
+    if (at >= 0) { inCredits = true; lines = lines.slice(0, at); if (!lines.length) return; b = lines.join('\n'); }
     // a heading line ("Chapters:", "Timestamps") may sit in the same block as the times, without a blank line between
     const rest = lines.length > 1 && CHAPTER_HEADING.test(lines[0]) ? lines.slice(1) : lines;
     if (rest.every((l) => chap.test(l))) { rest.forEach((l) => { const m = chap.exec(l); chapters.push({ s: toSec(m[1]), label: m[2] }); }); return; }
@@ -180,9 +193,10 @@ export function parseDescription(f, soften = false) {
     const out = [];
     let list = null;
     for (const l of lines) {
-      if (/^[-•]\s+/.test(l)) { const item = noPointers(noHealth(l.replace(/^[-•]\s+/, ''))); if (item) (list ||= []).push(item); continue; }
+      if (/^[-•]\s+/.test(l)) { if (dropList) continue; const item = noPointers(noHealth(l.replace(/^[-•]\s+/, ''))); if (item) (list ||= []).push(item); continue; }
       if (list) { out.push({ ul: list }); list = null; }
       const p = noPointers(l);
+      dropList = /:\s*$/.test(l) && !/:\s*$/.test(p); // an introduction ending in ":" that was dropped
       if (p) out.push({ p });
     }
     if (list) out.push({ ul: list });
