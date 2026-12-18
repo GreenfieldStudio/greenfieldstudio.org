@@ -187,18 +187,22 @@ button { font: inherit; color: inherit; }
 .nav a[aria-current='page'] { color: var(--cream); border-bottom-color: var(--cream-3); }
 .nav .nav-cta { align-self: center; padding: 8px 14px; border: 1px solid var(--cream-3); border-radius: var(--radius); color: var(--cream); background: rgba(239, 232, 214, 0.06); font-weight: 500; }
 .nav .nav-cta:hover { background: rgba(239, 232, 214, 0.12); border-color: var(--cream); }
-section[id] { scroll-margin-top: 92px; }
-/* Phones: the studio name stays (a mark alone reads as anonymous), and the menu takes its own row. */
-@media (max-width: 640px) {
+#main, section[id] { scroll-margin-top: 92px; }
+/* Give the menu its own row before Play Free runs off the edge. */
+@media (max-width: 900px) {
   .site-header { padding-block: 8px 6px; }
   .site-header .wrap { flex-wrap: wrap; row-gap: 0; }
-  .brand-name { font-size: 12px; letter-spacing: 0.28em; }
   .nav { width: 100%; justify-content: space-between; gap: 12px; }
   .nav a { font-size: 13px; letter-spacing: 0.04em; padding-block: 8px; }
   .nav .nav-cta { padding: 5px 10px; }
-  section[id] { scroll-margin-top: 112px; }
+  #main, section[id] { scroll-margin-top: 112px; }
 }
+@media (max-width: 640px) { .brand-name { font-size: 12px; letter-spacing: 0.28em; } }
 @media (max-width: 520px) { .nav a[href*="journal/"] { display: none; } }
+@media (max-width: 349px) {
+  .nav { gap: 4px; }
+  .nav .nav-cta { padding-inline: 7px; }
+}
 
 /* ── buttons ───────────────────────────────────────────────────────────────── */
 .btn {
@@ -379,7 +383,7 @@ section[id] { scroll-margin-top: 92px; }
   background: radial-gradient(60% 70% at 50% 55%, rgba(5, 10, 7, 0.55), rgba(5, 10, 7, 0.1) 70%, transparent);
   text-align: center;
 }
-.stage-veil .anno { color: var(--cream-2); text-shadow: 0 1px 8px rgba(0, 0, 0, 0.8); }
+.stage-veil .anno { color: var(--cream-2); background: var(--field-deep); padding: 3px 8px; border-radius: var(--radius); }
 .stage .btn--brass { box-shadow: 0 10px 40px rgba(0, 0, 0, 0.45); }
 .stage .btn--brass:hover { transform: translateY(-1px); }
 .stage iframe {
@@ -640,6 +644,7 @@ section[id] { scroll-margin-top: 92px; }
 .amb-hero .hero-note { display: block; margin-top: 22px; color: var(--cream-2); text-shadow: 0 1px 8px rgba(0, 0, 0, 0.8); }
 @media (max-width: 719px) {
   .amb-hero { min-height: 0; padding-top: 140px; }
+  .amb-hero-media::after { background-color: rgba(3, 14, 18, 0.32); }
   .amb-hero .wordmark { letter-spacing: 0.3em; margin-right: -0.3em; }
   .amb-hero .wordmark-sub { letter-spacing: 0.8em; margin-right: -0.8em; }
 }
@@ -720,11 +725,16 @@ section[id] { scroll-margin-top: 92px; }
 .gallery .spec > img,
 .gallery .spec > video,
 .gallery .spec > a > img { width: 100%; height: auto; aspect-ratio: 16 / 10; object-fit: cover; display: block; }
-.gallery figcaption a { color: var(--cream-2); display: inline-flex; align-items: center; justify-content: center; min-height: 24px; min-width: 24px; }
+.press .gallery figcaption { align-items: center; row-gap: 0; padding-block: 4px; }
+.anno a[download] { color: var(--cream-2); display: inline-flex; align-items: center; justify-content: center; min-height: 44px; min-width: 44px; }
 .logo-tile { display: grid; place-items: center; aspect-ratio: 4 / 3; padding: 24px; }
 .logo-tile img { max-height: 100%; width: auto; object-fit: contain; }
 .logo-tile--light { background: #e9e4d6; }
 .prose { max-width: 42em; }
+/* Keep the figures wide while shortening lines of text. */
+.wrap.prose > :is(p:not(.fig), ul, ol),
+.post-body > :is(p, ul, ol),
+.post .lede, .press .lede { max-width: 32em; }
 .prose p { color: var(--cream-2); }
 .prose h2 { font-size: 26px; font-weight: 400; margin: 40px 0 12px; }
 .prose ul { padding-left: 1.2em; color: var(--cream-2); }
