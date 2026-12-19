@@ -77,7 +77,7 @@ const iso = (s) => `PT${Math.floor(s / 3600)}H${Math.floor((s % 3600) / 60)}M${s
  * so the specs (4K, frame rate) are never read from it: a 30 fps film once showed as 60 fps that way.
  */
 const LINKY = /https?:\/\/|(^|\s)#\w|(^|\s)@\w/;
-export const ownText = (f) => `${f.title}\n${(f.description || '').split('\n').filter((l) => !LINKY.test(l)).join('\n')}`;
+export const ownText = (f) => `${f.title}\n${(f.description || '').split('\n').filter((l) => !LINKY.test(l)).map((l) => noPointers(l)).join('\n')}`; // a sentence that points at another film is not evidence about this one
 
 function specs(f) {
   const text = ownText(f);
@@ -130,9 +130,30 @@ export function softenTitle(title) {
   return LOOP_WORDS.test(out) ? '' : out;
 }
 
-/** The first line of the description (the hub's structured data), with the same rule. */
+/**
+ * A page keeps the description's sentences but not its links or credit lists, so a sentence that points at them
+ * ("linked below", "credits are at the end of this description") is dropped whole. A film whose description has a
+ * "Credits" heading gets a link to that description instead.
+ */
+// Only fixed pointer phrasings, never a loose "word ... below" window: "A river passes below the bridge and links
+// two lakes." and "The paths link the lake below." are film copy and must stay.
+const END = String.raw`(?=\s*(?:[,.:;!?)\]"'”’]|$))`;
+const POINTS_ELSEWHERE = new RegExp([
+  // the phrase must END the clause: "The streams link below the old bridge." is film copy
+  String.raw`\b(?:links?|linked|listed|credits)\s+(?:(?:are|is|can|be|found|all|listed|linked)\s+){0,2}below\b${END}`, // "linked below", "credits are listed below"
+  String.raw`\bbelow\s*[,:]\s*(?:are\s+)?(?:the\s+)?links?\b`, // "below: the links"
+  String.raw`\bbelow\s+(?:are|is)\s+(?:the\s+)?links?\b`, // "below are the links"
+  String.raw`\b(?:of|in|see|from|on)\s+(?:this|the)\s+(?:video\s+)?description\b${END}`, // "at the end of this description"
+].join('|'), 'i');
+// a sentence may end inside a bracket or a quote: "(links below.) The fire crackles." is two sentences
+export const noPointers = (t) => (POINTS_ELSEWHERE.test(t) ? t.split(/(?<=[.!?][)\]"'”’]*)\s+/).filter((x) => !POINTS_ELSEWHERE.test(x)).join(' ') : t);
+// "Credits", "Model credits:", "Credits (CC BY 4.0):" on a line of its own
+const CREDITS_LINE = /^[ \t]*(?:\p{L}+[ \t]+)?credits(?:[ \t]*\([^)\n]*\))?[ \t]*:?[ \t\r]*$/iu;
+const hasCredits = (f) => (f.description || '').split('\n').some((l) => CREDITS_LINE.test(l));
+
+/** The first line of the description (the hub's structured data), with the same rules. */
 export const firstLine = (f, soften) => {
-  const l = (f.description || f.title).split('\n')[0];
+  const l = noPointers((f.description || f.title).split('\n')[0]) || displayTitle(f);
   return soften && LOOP_WORDS.test(l) ? softenLoops(l) || softenTitle(f.title) || displayTitle(f) : l;
 };
 
@@ -159,19 +180,32 @@ export function parseDescription(f, soften = false) {
   const body = [];
   const chap = /^((?:\d{1,2}:)?\d{1,2}:\d{2})\s+(.+)$/;
   const toSec = (t) => t.split(':').reduce((a, n) => a * 60 + Number(n), 0);
+  // The Credits section is never printed (its names are on YouTube): the block with the heading is cut at it, and
+  // the blocks after it count only for chapters.
+  const creditAt = blocks.findIndex((b) => b.split('\n').some((l) => CREDITS_LINE.test(l)));
+  if (creditAt >= 0) {
+    const ls = blocks[creditAt].split('\n');
+    blocks[creditAt] = ls.slice(0, ls.findIndex((l) => CREDITS_LINE.test(l))).join('\n').trim();
+  }
+  // a list whose introduction was dropped ("Linked below:") goes too, also when the introduction ends the first block
+  let dropList = !!blocks[0] && /:\s*$/.test(blocks[0]) && !/:\s*$/.test(blocks[0].split('\n').map(noPointers).filter(Boolean).join(' '));
+  // after the Credits heading only credit-like blocks (list items, links, "by", licences) are dropped: prose there stays
+  const creditLike = (b) => b.split('\n').every((l) => /^[-•]\s|https?:\/\/|\bby\b|licen[sc]e|\bCC[ -]BY\b/i.test(l.trim()));
   blocks.forEach((b, i) => {
     const lines = b.split('\n').map((l) => l.trim());
     // a heading line ("Chapters:", "Timestamps") may sit in the same block as the times, without a blank line between
     const rest = lines.length > 1 && CHAPTER_HEADING.test(lines[0]) ? lines.slice(1) : lines;
     if (rest.every((l) => chap.test(l))) { rest.forEach((l) => { const m = chap.exec(l); chapters.push({ s: toSec(m[1]), label: m[2] }); }); return; }
-    if (i === 0) return; // the summary, used separately
+    if (i === 0 || (creditAt >= 0 && i > creditAt && creditLike(b))) return; // the summary, used separately; or the credits
     if (/https?:\/\/|(^|\s)#\w|(^|\s)@\w/.test(b)) return; // links, hashtags and handles are housekeeping
     const out = [];
     let list = null;
     for (const l of lines) {
-      if (/^[-•]\s+/.test(l)) { const item = noHealth(l.replace(/^[-•]\s+/, '')); if (item) (list ||= []).push(item); continue; }
+      if (/^[-•]\s+/.test(l)) { if (dropList) continue; const item = noPointers(noHealth(l.replace(/^[-•]\s+/, ''))); if (item) (list ||= []).push(item); continue; }
       if (list) { out.push({ ul: list }); list = null; }
-      out.push({ p: l });
+      const p = noPointers(l);
+      dropList = /:\s*$/.test(l) && !/:\s*$/.test(p); // an introduction ending in ":" that was dropped
+      if (p) out.push({ p });
     }
     if (list) out.push({ ul: list });
     body.push(...out);
@@ -179,7 +213,8 @@ export function parseDescription(f, soften = false) {
   const first = blocks[0] || f.title;
   // chapters need to start at 0:00 and be at least three, or YouTube itself would not show them
   const ok = chapters.length >= 3 && chapters[0].s === 0 ? chapters : [];
-  return { summary: first.replace(/\n+/g, ' '), body, chapters: ok };
+  // each line is filtered on its own: a pointer line must not swallow the line before it
+  return { summary: first.split('\n').map(noPointers).filter(Boolean).join(' ') || displayTitle(f), body, chapters: ok };
 }
 
 const clip = (s, n) => (s.length <= n ? s : s.slice(0, n - 1).replace(/\s+\S*$/, '') + '…');
@@ -365,7 +400,8 @@ ${head({ title, desc, url, ogImage: `${SITE_URL}/assets/media/ambience/films/${f
         <div class="prose">
           <p class="fig"><span>fig. 01</span> <b>about this film</b></p>
           <h2 class="h2" id="about-title">What you'll see and hear</h2>
-          ${bodyHtml}
+          ${bodyHtml}${hasCredits(f) ? `
+          <p>Credits for this film are in <a href="${watch}" rel="noopener">its description on YouTube</a>.</p>` : ''}
           <p><a class="link-arrow" href="../">All Greenfield Ambience films</a></p>${world ? `
           <p><a class="link-arrow" href="${world.href}">${esc(world.text)}</a></p>` : ''}
         </div>
