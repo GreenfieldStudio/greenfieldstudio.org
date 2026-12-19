@@ -19,7 +19,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { strictOptions } from './lib/args.mjs';
-import { readFeed, dropDuplicateEntries, FeedUnavailableError, feedOutage, refreshThumbSafe, thumbSkipSummary, lengthSeconds, isGone, pruneThumbs, esc, clock, matchEol } from './lib/youtube.mjs';
+import { readFeed, dropDuplicateEntries, FeedUnavailableError, feedOutage, refreshThumbSafe, thumbSkipSummary, lengthSeconds, isGone, filmMeta, readBudget, pruneThumbs, esc, clock, matchEol } from './lib/youtube.mjs';
 import { displayTitle, ensureSlugs, secondsOf, syncFilmPages, gateCfg, passIdsNear, softenTitle, firstLine, ownText, LOOP_WORDS, HEALTH_WORDS } from './lib/film-pages.mjs';
 import { spawnSync } from 'node:child_process';
 import { signupSection, privacyBlock, privacyDate } from './signup.mjs';
@@ -47,7 +47,9 @@ if (!OFFLINE) {
   // A Short on this channel is not a film: this list is the long-form ones.
   // An empty feed is far more likely a bad response than every film having been removed. An unreadable or
   // empty feed ends the run here (exit 75, nothing written): tools/refresh-videos.mjs keeps the lists as they are.
+  const inFeed = new Set(); // every id the feed named, also the entries dropped below
   const entries = await readFeed(CHANNEL_ID).then((all) => {
+    for (const f of all) inFeed.add(f.id);
     const films = all.filter((f) => !f.short);
     if (!films.length && db.films.length) throw new FeedUnavailableError('the feed listed no films; refusing to empty the page');
     return dropDuplicateEntries(films); // repeated "Live:" placeholders never become pages (WR-121)
@@ -80,9 +82,42 @@ if (!OFFLINE) {
   thumbSkipSummary(skippedThumbs, thumbsTried); // every film failing is a systemic fault (ffmpeg, CDN): fail loudly, nothing written
   // The feed only reaches back ~15 videos, so a film missing from it is not necessarily gone. Ask
   // YouTube about each one before it leaves the site (made private or deleted); otherwise it stays.
+  // A film that stays is re-read too, so a retitle reaches the site; its slug (its address) never changes.
+  const unread = [], noDesc = [];
+  const budget = readBudget(); // 2 min in all, 3 empty reads in a row: the Shorts refresh and the deploy keep their time
   for (const k of db.films.filter((k) => !entries.some((f) => f.id === k.id))) {
-    if (await isGone(k.id)) { console.log(`sync-ambience: ${k.id} is no longer public; removing it`); db.films = db.films.filter((x) => x.id !== k.id); }
+    if (inFeed.has(k.id)) continue; // in the feed but refused above (a duplicate title): don't adopt that title by another route
+    // out of time: the film stays with its stored text. This comes BEFORE isGone: with no time left nothing may be
+    // read as "gone", and isGone's own request counts against the same total. Misses in a row do not stop isGone
+    // (a refused watch page says nothing about oEmbed); they stop only the watch-page reads below.
+    if (budget.left() <= 0) { unread.push(k.id); continue; }
+    if (await isGone(k.id, { timeoutMs: budget.left() })) { console.log(`sync-ambience: ${k.id} is no longer public; removing it`); db.films = db.films.filter((x) => x.id !== k.id); continue; }
+    if (!budget.open()) { unread.push(k.id); continue; } // too many misses in a row, or the time ran out during isGone
+    const before = k.seconds ? 0 : secondsOf(k); // the length as the stored title/description state it, if `seconds` is not stored
+    const meta = await filmMeta(k.id, { id: CHANNEL_ID, url: CHANNEL }, { timeoutMs: budget.left() });
+    // A page that was read and says "unlisted" or "private" is a successful read: no miss, no warning, its own line.
+    // Only a failed fetch, or a page without usable videoDetails, is a miss.
+    budget.record(meta.state !== 'failed');
+    if (meta.state === 'notpublic') { console.log(`sync-ambience: ${k.id} is unlisted or private on its page; kept the stored text`); continue; }
+    for (const key of ['title', 'description']) {
+      // whitespace at the ends differs between the feed and the watch page: not a change
+      if (meta[key] === undefined || meta[key].trim() === String(k[key] || '').trim()) continue;
+      if (key === 'title') {
+        // the same title as another film would give two identical cards (the feed filter refuses that too)
+        if (db.films.some((x) => x !== k && String(x.title).trim().toLowerCase() === meta.title.trim().toLowerCase())) { console.log(`sync-ambience: ${k.id} would get the title of another film; kept its title`); continue; }
+      }
+      k[key] = meta[key];
+      console.log(`sync-ambience: new ${key} for ${k.id}`);
+    }
+    // An edit must not drop the film's length: without `seconds` it is read from "3 Hours" in the title or the
+    // description. Pinned only when the new texts state none; one that states a length (also a corrected one) is the truth.
+    if (before && !k.seconds && !secondsOf(k)) k.seconds = before;
+    if (meta.title === undefined && meta.description === undefined) unread.push(k.id); // nothing usable: failed or implausible
+    else if (meta.description === undefined && k.description) noDesc.push(k.id); // a title came, the description did not: the old text stays
   }
+  // cloud runners are sometimes refused the watch page: say so, or stale text looks like a clean run
+  if (unread.length) console.log(`::warning::sync-ambience: could not read the title or description of ${unread.length} film(s) outside the feed (or out of time); kept the stored text: ${unread.join(', ')}`);
+  if (noDesc.length) console.log(`::warning::sync-ambience: read the title but no description of ${noDesc.length} film(s) outside the feed; kept the stored description: ${noDesc.join(', ')}`);
   pruneThumbs(DIR, [...db.films.map((f) => f.id), 'coming-reef']); // coming-reef-*.webp is the no-film placeholder
   ensureSlugs(db); // a film the feed just brought in has no slug yet: without this its card links to "undefined/"
   db.films.sort((a, b) => (a.published < b.published ? 1 : a.published > b.published ? -1 : 0));

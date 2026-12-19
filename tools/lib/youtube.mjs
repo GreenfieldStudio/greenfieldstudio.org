@@ -213,9 +213,9 @@ export function thumbSkipSummary(skippedIds, total) {
  * 401/403/404 for a private or deleted one. A network error or anything else counts as NOT gone:
  * a film stays on the page unless YouTube says it has left.
  */
-export async function isGone(id) {
+export async function isGone(id, { timeoutMs = 15000 } = {}) {
   try {
-    const r = await fetch(`https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${id}`)}&format=json`, { headers: UA });
+    const r = await fetch(`https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${id}`)}&format=json`, { headers: UA, signal: AbortSignal.timeout(Math.max(1, timeoutMs)) });
     return r.status === 401 || r.status === 403 || r.status === 404;
   } catch (_) { return false; }
 }
@@ -235,6 +235,90 @@ export async function lengthSeconds(id) {
     const m = /"lengthSeconds":"(\d+)"/.exec(page);
     return m ? Number(m[1]) : null;
   } catch (_) { return null; }
+}
+
+// YouTube's limits: 100 characters for a title, 5000 for a description, no angle brackets in either.
+const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f<>]/;
+const plausible = (s, max) => typeof s === 'string' && !!s.trim() && [...s].length <= max && !CONTROL.test(s);
+const plausibleTitle = (s) => plausible(s, 100) && !/[\n\r\t]/.test(s);
+
+/** The `<key>` object embedded in a watch page whose `idField` is `id`; null otherwise. */
+function embedded(page, key, idField, id) {
+  for (const m of page.matchAll(new RegExp(`"${key}":(?=\\{)`, 'g'))) {
+    // walk to the matching brace, stepping over strings (they may hold braces)
+    const token = /"(?:[^"\\]|\\.)*"|[{}]/g;
+    const start = token.lastIndex = m.index + m[0].length;
+    let depth = 0, t;
+    while ((t = token.exec(page))) {
+      if (t[0] === '{') depth++;
+      else if (t[0] === '}' && --depth === 0) {
+        try {
+          const d = JSON.parse(page.slice(start, token.lastIndex));
+          if (d[idField] === id) return d;
+        } catch (_) { /* cut off or not JSON: try the next one */ }
+        break;
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * A listed film's current title and description, for films the feed no longer reaches. Public data, no key:
+ * the watch page carries both. Each is returned only when it is plausible and belongs to this video and this channel, so the result may
+ * hold both, one, or neither ({}): the caller keeps its stored value for whatever is missing.
+ * `channel` is { id, url }. `io` is for tests: { fetch }.
+ */
+export async function filmMeta(id, channel, io = {}) {
+  const get = io.fetch || fetch;
+  const read = async (url) => {
+    try {
+      // `io.timeoutMs`: what is left of the caller's total budget, so no request runs past it
+      const r = await get(url, { headers: UA, signal: AbortSignal.timeout(Math.max(1, Math.min(10000, io.timeoutMs ?? 10000))) });
+      return r.ok ? await r.text() : '';
+    } catch (_) { return ''; }
+  };
+  const page = await read(`https://www.youtube.com/watch?v=${id}`);
+  const out = {};
+  // What the read was, for the caller (not enumerable, so the result still compares as {title, description}):
+  // 'failed' = the fetch failed or the page has no usable videoDetails (a miss); 'notpublic' = the page was read
+  // and says the film is unlisted or private (a successful read, nothing to take); 'ok' = read and public.
+  const state = (s) => Object.defineProperty(out, 'state', { value: s, enumerable: false, configurable: true });
+  const d = embedded(page, 'videoDetails', 'videoId', id);
+  state('failed');
+  if (d && d.channelId === channel.id) {
+    const m = embedded(page, 'playerMicroformatRenderer', 'externalVideoId', id);
+    if (d.isPrivate || (m && m.isUnlisted === true)) state('notpublic');
+    else if (m && m.isUnlisted === false) state('ok');
+  }
+  // Language: the stored text is English; accept-language en is sent in UA, so a translated variant is not expected.
+  // Text of a film that is not shown to be public is never taken over (an unlisted film stays on the site,
+  // because oEmbed still answers for it, but edits made after it left the feed are not published). The page
+  // must say so itself: microformat.isUnlisted === false for this video. A missing or odd value is "cannot
+  // tell", which means "keep the stored text". oEmbed cannot answer this, so it is not a source for the title.
+  const mf = embedded(page, 'playerMicroformatRenderer', 'externalVideoId', id);
+  if (d && d.channelId === channel.id && !d.isPrivate && mf && mf.isUnlisted === false) {
+    if (plausibleTitle(d.title)) out.title = d.title;
+    // An explicitly empty description is NOT taken as "the owner deleted it": a degraded response can also
+    // carry an empty value, and a deletion cannot be told from that here. The stored text stays (as before).
+    if (plausible(d.shortDescription, 5000)) out.description = d.shortDescription.replace(/\r\n?/g, '\n');
+  }
+  return out;
+}
+
+/**
+ * A small budget for the per-film reads of one run: stop reading when `ms` have passed or `misses` reads in a
+ * row gave nothing (the watch page is refused or down), so the Shorts refresh and the deploy keep their time.
+ * `now` is for tests.
+ */
+export function readBudget({ ms = 120000, misses = 3, now = Date.now } = {}) {
+  const end = now() + ms;
+  let missed = 0;
+  return {
+    open: () => missed < misses && now() < end,
+    left: () => Math.max(0, end - now()), // ms of the total that remain: the timeout of the next request is capped by it
+    record(gotSomething) { missed = gotSomething ? 0 : missed + 1; },
+  };
 }
 
 export const clock = (s) => {
